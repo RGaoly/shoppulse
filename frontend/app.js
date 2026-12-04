@@ -264,22 +264,72 @@ function openMerchantWorkspace() {
     await dashboard(merchant);
   });
 }
+$('merchantParameterForm').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget, fields = new FormData(form);
+  const raw = fields.get('value').trim();
+  const source = fields.get('source');
+  const value = source === 'missing' ? null : /^-?\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : raw;
+  return perform(async () => {
+    await post('/api/merchant/'+current.store_id+'/model', {
+      key: fields.get('key').trim(), value, source, evidence: fields.get('evidence').trim(),
+      valid_from: fields.get('valid_from') || null, valid_through: fields.get('valid_through') || null
+    });
+    form.reset();
+    await refreshStrategies();
+  });
+};
+$('merchantStrategyForm').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget, fields = new FormData(form);
+  const fen = name => Math.round(Number(fields.get(name))*100);
+  const economics = prefix => ({
+    orders: Number(fields.get(prefix+'_orders')),
+    net_revenue_fen: fen(prefix+'_revenue'),
+    variable_cost_fen: fen(prefix+'_cost')
+  });
+  return perform(async () => {
+    await post('/api/merchant/'+current.store_id+'/strategies', {
+      title: fields.get('title').trim(), hypothesis: fields.get('hypothesis').trim(),
+      conditions: fields.get('conditions').trim(), evidence_ids: fields.getAll('evidence_ids'),
+      baseline: economics('baseline'), forecast: economics('forecast'), budget_fen: fen('budget'),
+      baseline_sample_count: Number(fields.get('baseline_sample_count'))
+    });
+    form.reset();
+    await refreshStrategies();
+  });
+};
 async function refreshStrategies() {
   const list = $('strategyList');
-  list.replaceChildren();
-  if (current.data_mode !== 'merchant') return;
+  $('merchantEntry').hidden = current.data_mode !== 'merchant';
+  if (current.data_mode !== 'merchant') {
+    list.replaceChildren();
+    $('strategyEvidence').replaceChildren();
+    return;
+  }
   const path = '/api/merchant/' + current.store_id;
-  const {strategies} = await api(path + '/strategies');
+  const [{strategies}, {parameters}] = await Promise.all([api(path+'/strategies'), api(path+'/model')]);
+  const select = $('strategyEvidence');
+  const selected = new Set([...select.selectedOptions].map(option => option.value));
+  select.replaceChildren(...parameters.map(p => new Option(
+    [p.key, p.value ?? '缺失', p.valid_from, p.valid_through, p.evidence].filter(v => v != null).join(' · '),
+    p.record_id, false, selected.has(p.record_id)
+  )));
+  list.replaceChildren();
+  const valuesById = new Map(parameters.map(p => [p.record_id, p.value]));
   for (const strategy of strategies) {
     const exp = strategy.experiment;
     const card = node('div',null,'card-box');
     card.append(node('strong', strategy.title),node('p',strategy.hypothesis+' · '+strategy.conditions),
       node('p','预测增量利润 '+money(strategy.predicted_incremental_profit_fen)+' · 预算 '+money(strategy.budget_fen)));
+    card.append(node('p','基线贡献 '+money(strategy.baseline_contribution_fen)+' · 预测贡献 '+money(strategy.forecast_contribution_fen)));
     if (strategy.baseline_quality === 'limited_sample') card.append(node('p','单个样本不能代表全天经营表现；仅可作为待验证基线。'));
     if (exp) card.append(node('p',exp.status+' · '+exp.start+' 至 '+exp.end+' · '+exp.comparable_window));
     if (exp?.evaluation) {
       card.append(node('p','实际增量 '+money(exp.evaluation.actual_incremental_profit_fen)+' · 预测偏差 '+money(exp.evaluation.prediction_error_fen)),
         node('p',exp.evaluation.feedback+' · '+exp.evaluation.next_decision));
+      const calibration = valuesById.get(exp.evaluation.calibration_id);
+      if (calibration != null) card.append(node('p','经营模型校准：'+money(calibration)+'/单（实际贡献）'));
     }
     const button = (label, operation) => {
       const b = node('button',label,'btn sm');
