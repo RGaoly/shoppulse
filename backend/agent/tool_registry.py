@@ -234,16 +234,6 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
         if out["data"] and args.channel != "all":
             for metric in ("dynamic_break_even_orders", "baseline_break_even_orders", "daily_operating_profit_fen", "total_ad_spend_fen"):
                 out["data"].pop(metric, None)
-        if out["data"] and args.channel == "all" and store["data_mode"] == "merchant":
-            channels = conn.execute(
-                """SELECT DISTINCT channel FROM ops_and_traffic_daily
-                   WHERE store_id=? AND biz_date BETWEEN ? AND ?""", (store["store_id"], *dates),
-            )
-            if set(store["active_channels"]) - {row["channel"] for row in channels}:
-                out["data"]["total_ad_spend_fen"] = None
-                out["data"]["daily_operating_profit_fen"] = None
-                out["missing_fields"].append("ad_spend_coverage")
-                out["status"] = "partial"
         return out
     if name == "get_channel_and_ops_breakdown":
         out = tool_get_channel_and_ops_breakdown(*scope, *dates, dimension=args.dimension, fault_tools=faults)

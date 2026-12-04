@@ -118,12 +118,17 @@ def _summarize_period(conn: sqlite3.Connection, store: dict, start_date: str, en
         bucket["contribution_profit_fen"] += calc["order_contribution_profit_pre_ad_fen"]
 
     # Ad spend from ops_and_traffic_daily
-    ad_row = conn.execute(
-        """SELECT COALESCE(SUM(daily_ad_spend_fen), 0) AS ad FROM ops_and_traffic_daily
-           WHERE store_id = ? AND biz_date BETWEEN ? AND ? AND (? = 'all' OR channel = ?)""",
+    ad_rows = conn.execute(
+        """SELECT channel, SUM(daily_ad_spend_fen) AS ad, COUNT(*) AS days FROM ops_and_traffic_daily
+           WHERE store_id = ? AND biz_date BETWEEN ? AND ? AND (? = 'all' OR channel = ?) GROUP BY channel""",
         (store["store_id"], start_date, end_date, channel, channel),
-    ).fetchone()
-    total_ad_fen = int(ad_row["ad"]) if ad_row else 0
+    ).fetchall()
+    ad_days = {row["channel"]: row["days"] for row in ad_rows}
+    expected_channels = store["active_channels"] if channel == "all" else [channel]
+    missing_ad_days = store["data_mode"] == "merchant" and any(
+        ad_days.get(name, 0) < num_days for name in expected_channels
+    )
+    total_ad_fen = sum(row["ad"] for row in ad_rows)
 
     avg_profit_dec = (Decimal(total_profit) / Decimal(completed_orders)) if completed_orders > 0 else None
     avg_profit_int = round_half_up_int(avg_profit_dec) if avg_profit_dec is not None else None
@@ -155,6 +160,8 @@ def _summarize_period(conn: sqlite3.Connection, store: dict, start_date: str, en
 
     warnings = sorted(set(be_warns + op_warns))
     missing_fields = []
+    if missing_ad_days:
+        missing_fields.append("ad_spend_coverage")
     if store["monthly_fixed_cost_fen"] is None:
         missing_fields.append("monthly_fixed_cost")
     if partial_channels:
@@ -177,9 +184,9 @@ def _summarize_period(conn: sqlite3.Connection, store: dict, start_date: str, en
         "total_contribution_profit_fen": total_profit,
         "avg_contribution_profit_fen": avg_profit_int,
         "contribution_margin_rate": margin_rate,
-        "total_ad_spend_fen": total_ad_fen,
+        "total_ad_spend_fen": None if missing_ad_days else total_ad_fen,
         "order_cac_fen": None,
-        "daily_operating_profit_fen": daily_op_profit,
+        "daily_operating_profit_fen": None if missing_ad_days else daily_op_profit,
         "baseline_break_even_orders": store["baseline_break_even_orders"],
         "dynamic_break_even_orders": dyn_be,
         "missing_channels": missing_channels,

@@ -4,7 +4,7 @@ import pytest
 
 from backend.agent.session import load_session
 from backend.agent.tool_registry import CONTRACTS, dispatch
-from backend.core.db import get_connection, init_db
+from backend.core.db import get_connection, get_store, init_db
 from backend.core.importer import load_sandbox_scenario
 
 
@@ -29,3 +29,22 @@ def test_profitable_bundle_cannot_promote_unavailable_sku(sandbox):
     assert out["data"]["contribution_profit_pre_ad_fen"] > 0
     assert out["guardrail"]["decision"] == "blocked"
     assert any(hit["rule_id"] == "R005" and hit["status"] == "BLOCK" for hit in out["guardrail"]["rule_hits"])
+
+
+def test_merchant_ad_spend_requires_every_requested_channel_day(sandbox):
+    conn, store = sandbox
+    sid = store["store_id"]
+    with conn:
+        conn.execute("UPDATE stores SET data_mode='merchant' WHERE store_id=?", (sid,))
+        conn.execute("DELETE FROM ops_and_traffic_daily WHERE store_id=? AND biz_date='2026-11-29' AND channel='offline'", (sid,))
+    store = get_store(conn, sid)
+    query = {"start_date": "2026-11-28", "end_date": "2026-11-29"}
+    out = call(conn, store, "get_store_sales_overview", **query)
+    assert out["data"]["completed_orders"] > 0
+    assert out["data"]["total_ad_spend_fen"] is None
+    assert out["data"]["daily_operating_profit_fen"] is None
+    assert "ad_spend_coverage" in out["missing_fields"]
+    with conn:
+        conn.execute("INSERT INTO ops_and_traffic_daily (store_id,biz_date,channel,daily_ad_spend_fen) VALUES (?,'2026-11-29','offline',0)", (sid,))
+    complete = call(conn, store, "get_store_sales_overview", **query)
+    assert complete["data"]["daily_operating_profit_fen"] is not None
