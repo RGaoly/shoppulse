@@ -295,7 +295,12 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
         return response
 
     def complete(args, event):
-        receipt = args.presentation == "receipt"
+        receipt = args.presentation == "receipt" or (
+            bool(trace) and all(t["tool"] == "get_business_model" and t["status"] == "ok" for t in trace)
+            and not args.actions and args.compliance == "allowed" and not session.strategies
+        )
+        if receipt:
+            args.presentation = "receipt"
         if receipt:
             safe_tools = {"record_merchant_parameters", "get_business_model"}
             if not trace or args.actions or args.compliance != "allowed" or session.strategies or any(
