@@ -18,7 +18,7 @@ if [ -z "$PID" ]; then
 fi
 
 if kill -0 "$PID" 2>/dev/null; then
-  echo "==> 正在停止 ShopPulse（PID $PID）..."
+  echo "==> 正在停止 ShopPulse（PID ${PID}）..."
   kill "$PID" 2>/dev/null || true
   for _ in $(seq 1 20); do
     if ! kill -0 "$PID" 2>/dev/null; then

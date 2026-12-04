@@ -27,7 +27,7 @@ LOG_FILE="logs/shoppulse.log"
 if [ -f "$PID_FILE" ]; then
   OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
   if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
-    echo "ShopPulse 已在运行（PID $OLD_PID）：http://${HOST}:${PORT}"
+    echo "ShopPulse 已在运行（PID ${OLD_PID}）：http://${HOST}:${PORT}"
     exit 0
   fi
   rm -f "$PID_FILE"
