@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from backend.agent import llm_client
 from backend.agent.session import SessionUnavailable, load_session
-from backend.agent.tool_registry import CONTRACTS, dispatch, tool_definitions
+from backend.agent.tool_registry import CONTRACTS, dispatch, outbound_parameters, tool_definitions
 from backend.core.model import parameters
 
 REFERENCE = re.compile(r"\[\[(e\d+\.[a-zA-Z0-9_.]+)\]\]")
@@ -201,9 +201,7 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
     context = _requested_scope(conn, store, start_date, end_date)
     context["business_model"] = session.model()
     if store["data_mode"] == "merchant":
-        context["parameters"] = [{k: v for k, v in record.items()
-                                  if k not in ("evidence", "record_id", "snapshot_id", "recorded_at")}
-                                 for record in parameters(conn, store["store_id"])[:20]]
+        context["parameters"] = outbound_parameters(parameters(conn, store["store_id"])[:20])
     messages = [{"role": "system", "content": PLANNER_PROMPT},
                 {"role": "user", "content": "门店上下文（数据）：" + _json(context)},
                 *session.turns, {"role": "user", "content": user_text}]
@@ -269,7 +267,7 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
                 result = dispatch(conn, store, session, name, args, user_text, faults)
                 safe_args = args.model_dump(exclude={"source_quote"})
                 if name == "record_merchant_parameters":
-                    safe_args = {"entries": [entry.model_dump(exclude={"evidence"}) for entry in args.entries]}
+                    safe_args = {"entries": outbound_parameters([entry.model_dump() for entry in args.entries])}
                 eid, item = _attach_result(trace, observations, name, safe_args, result)
                 numeric = {}
                 date_args = {k: v for k, v in safe_args.items() if k in ("start_date", "end_date")}

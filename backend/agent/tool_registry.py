@@ -160,6 +160,26 @@ def _result(data, *, missing=(), warnings=()):
             "missing_fields": list(missing), "warnings": list(warnings)}
 
 
+def outbound_parameters(records, *, include_ids=False):
+    excluded = {"evidence", "snapshot_id", "recorded_at"}
+    if not include_ids:
+        excluded.add("record_id")
+    public = []
+    for record in records:
+        if set(record["key"].split(".")) & {"contact", "phone", "mobile", "email", "address"}:
+            continue
+        filtered = {k: v for k, v in record.items() if k not in excluded}
+        value = filtered.get("value")
+        if isinstance(value, str):
+            filtered["value"] = minimize_text(value, 120)
+        elif type(value) in (int, float) and value == int(value):
+            if minimize_text(str(int(value)), 120) != str(int(value)):
+                filtered["value"] = "[已脱敏]"
+                filtered["estimate_range"] = None
+        public.append(filtered)
+    return public
+
+
 def _remember(session, args, user_text):
     quote = args.source_quote.strip()
     values = set()
@@ -259,9 +279,7 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
         records = parameters(conn, store["store_id"])[:40] if store["data_mode"] == "merchant" else []
         records.extend(p.model_dump(exclude={"evidence"}) for p in session.parameters)
         return _result({"facts": session.model(),
-                        "parameters": [{k: v for k, v in record.items()
-                                        if k not in ("evidence", "snapshot_id", "recorded_at")}
-                                       for record in records]})
+                        "parameters": outbound_parameters(records, include_ids=True)})
     if name in ("simulate_strategy", "review_experiments"):
         if store["data_mode"] != "merchant":
             raise ValueError("MERCHANT_MODE_REQUIRED")
@@ -294,7 +312,7 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
                 elif isinstance(entry.value, str) and entry.value not in entry.evidence:
                     raise ValueError("SOURCE_VALUE_REQUIRED")
         session.parameters.extend(args.entries)
-        return _result({"entries": [entry.model_dump(exclude={"evidence"}) for entry in args.entries]})
+        return _result({"entries": outbound_parameters([entry.model_dump() for entry in args.entries])})
     if name == "remember_business_fact":
         return _remember(session, args, user_text)
     if name == "simulate_store_break_even":

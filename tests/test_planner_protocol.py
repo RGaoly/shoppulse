@@ -144,3 +144,24 @@ def test_server_credentials_are_bound_to_configured_provider(monkeypatch):
     cfg = llm_client.resolve_llm_config(requested)
     assert (cfg["provider"], cfg["base_url"], cfg["model"]) == ("deepseek", "https://api.deepseek.com/v1", "configured-model")
     assert llm_client.resolve_llm_config({**requested, "api_key": "user-test-placeholder"}) is None
+
+
+def test_saved_contacts_stay_local_in_context_and_tool_results(sandbox_db, configure):
+    from backend.core.db import get_store
+    from backend.core.model import Parameter, save_parameter
+
+    upsert_store_from_csv(sandbox_db, "contact_store", "merchant", "store_name,active_channels\nCafe,offline\n")
+    store = get_store(sandbox_db, "contact_store")
+    with sandbox_db:
+        for key, value in [("profile.notes", "someone@example.invalid"), ("profile.phone", 13812345678),
+                           ("hours.note", "Open afternoons")]:
+            save_parameter(sandbox_db, store, Parameter(key=key, value=value, source="user_stated"))
+    transport = ScriptedProtocolTransport(tool_call("get_business_model"), finish("下午营业。"),
+                                          tool_call("review_answer", verdict="allowed"))
+    result = run_agent_turn(sandbox_db, store["store_id"], "merchant", "目前有哪些营业信息？",
+                            llm_config=configure(transport))
+    assert result["llm_meta"]["used"]
+    for messages, _ in transport.calls[:2]:
+        outbound = json.dumps(messages, ensure_ascii=False)
+        assert "someone@example.invalid" not in outbound and "13812345678" not in outbound
+        assert "Open afternoons" in outbound
