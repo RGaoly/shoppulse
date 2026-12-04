@@ -12,7 +12,7 @@
 | 前端界面 | 原生 HTML5 + CSS3 + Vanilla JavaScript | 单页双视图（店主经营模式 / ShopPulse Lab 评审模式），无需 Node.js 构建 |
 | 数据存储 | SQLite（`data/shoppulse.db`） | 本地文件库，支持 `sandbox` / `estimate` / `merchant` 三模式严格隔离与快照版本控制 |
 | 确定性核心 | `backend/core/`（Decimal + 整数分） | 利润核算、动态保本线、最大余数费用分摊、R001–R011 规则引擎、5 工具集、5 表 L1 导入 |
-| 大模型接入 | `backend/agent/llm_client.py`（标准库 `urllib`） | OpenAI 兼容协议，支持 DeepSeek（默认 `deepseek-flash`）/ 豆包 / 通义千问 / 智谱 / Kimi；工具算账与规则护栏 100% 确定性，无 Key 或上游异常自动降级 |
+| 大模型接入 | `backend/agent/llm_client.py` / `planner.py` | 使用 DeepSeek 等兼容模型的原生函数调用规划、选工具、读取结果并调整；财务量由工具产生，模型结论通过后验校验 |
 
 ### 核心目录结构
 
@@ -22,7 +22,8 @@
 │   ├── main.py                # FastAPI 入口、静态资源托管、所有 REST API
 │   ├── agent/
 │   │   ├── llm_client.py      # 国产大模型适配器、.env 加载、脱敏日志与错误分类
-│   │   └── orchestrator.py    # 动态意图路由、工具编排、护栏聚合与 AI 降级保护
+│   │   ├── orchestrator.py    # 实时智能体与明确标识的离线确定性模式
+│   │   └── planner.py         # 原生工具循环、证据引用与输出校验
 │   └── core/
 │       ├── db.py              # SQLite 初始化、快照递增与门店隔离
 │       ├── finance.py         # 整数分财务核算、Bundle/广告保本模拟器、L0 估算
@@ -81,6 +82,11 @@ SHOPPULSE_LLM_BASE_URL=https://api.deepseek.com
 > 说明：
 > - DeepSeek 官方当前正式模型 ID 为 **`deepseek-flash`**（DeepSeek-V4.1-Flash）与 **`deepseek-v4-pro`**，Base URL 为 **`https://api.deepseek.com`**。
 > - 也可不改 `.env`，启动后直接在页面顶部「AI 模型设置」中临时粘贴 Key（仅存在当前浏览器标签页 `sessionStorage`，不写入后端磁盘或日志）。
+> - 服务端 Key 只使用服务端配置的模型与 HTTPS Base URL，浏览器不能覆盖。浏览器自带 Key 只可发往内置服务商；自定义地址由服务端管理员配置。模型必须支持原生工具调用，普通连通测试不能证明这一能力。
+
+店主对话以 SQLite 会话编号续接。同一门店、会话所有者和数据来源才能续聊；由店主明确陈述的事实或假设与导入账本分开保存（例如月租或营业天数的修订）。沙盒「今天」以情景最新营业日为基准，商户默认以中国本地日历当天为基准。无 Key 时显示离线确定性模式；若模型请求或校验失败，则明确标记本轮未采纳模型结果。
+
+「商户策略与手工实验」可从空白门店开始，保存候选测算、由店主确认并手工执行，再录入实际结果复盘。操作及迁移回退见[商户试用准备](docs/merchant_trial.md)。
 
 ### 第三步：启动与停止
 
@@ -113,6 +119,14 @@ INSTALL_DEV=1 ./setup.sh
 PYTHONPATH=. .venv/bin/python -m pytest -q
 ```
 
+真实 DeepSeek 评测（沙盒 A–D、开放式问题与续问）：
+
+```bash
+PYTHONPATH=. .venv/bin/python -m pytest -q tests/live_eval
+```
+
+仅在环境变量 `DEEPSEEK_API_KEY` 存在时调用真实服务（会使用配额）；否则标记为跳过。本地协议测试的脚本替身不计为真实模型验证，Lab T1–T5 保持离线回归。
+
 ---
 
 ## 4. 故障排查（macOS 本地运行）
@@ -131,5 +145,5 @@ PYTHONPATH=. .venv/bin/python -m pytest -q
 ## 5. 安全说明
 
 - `.env` 与本地数据库 `data/shoppulse.db` 均已加入 `.gitignore`，严禁提交至 GitHub。
-- 后端日志仅记录请求 URL、HTTP 状态码、Content-Type、Request ID、耗时与脱敏后的错误原因，所有 `sk-...` / `Bearer ...` 均自动脱敏为 `[REDACTED]`。
-- 若后续进行公网部署，须在反向代理/后端补充正式登录鉴权、速率限制与服务端密钥托管，不再允许匿名浏览器直接透传任意外部 Base URL。
+- 配置 AI 即启用上游推理：会发送经最小化的问答与相关经营聚合、商品和模型字段，不发送原始订单流水或门店访问凭据。请勿在问答及商品名称中录入个人隐私；电话号码和邮箱的识别只覆盖常见格式。
+- 默认仅监听本机。公网部署仍须补充正式鉴权、速率限制与服务端密钥托管。

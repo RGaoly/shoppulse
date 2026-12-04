@@ -42,6 +42,30 @@ def test_attribution_offsetting_channels_zero_net():
     assert shares["offline"]["positive_delta_share"] == 0.5
 
 
+def test_requested_tool_filters():
+    with get_connection(":memory:") as conn:
+        init_db(conn)
+        store = load_sandbox_scenario(conn, "scenario_a")
+        args = (conn, store["store_id"], store["snapshot_id"], "sandbox", "2026-11-29", "2026-11-29")
+        adjacent = tool_get_store_sales_overview(*args)["data"]["compare_period"]
+        same_weekday = tool_get_store_sales_overview(*args, compare_to="last_week_same_days")["data"]["compare_period"]
+        assert adjacent["start_date"] == adjacent["end_date"] == "2026-11-28"
+        assert same_weekday["start_date"] == same_weekday["end_date"] == "2026-11-22"
+        overall = tool_get_channel_and_ops_breakdown(*args)["data"]
+        for dimension, value in overall.items():
+            assert tool_get_channel_and_ops_breakdown(*args, dimension=dimension)["data"] == {dimension: value}
+        sku = conn.execute("""
+            SELECT i.sku_id FROM order_items_fact i JOIN orders_fact o USING(order_uid)
+            WHERE o.store_id=? AND o.channel='douyin' AND o.biz_date=? AND o.order_status='completed' LIMIT 1
+        """, (store["store_id"], args[-1])).fetchone()[0]
+        result = tool_get_douyin_local_funnel(*args, sku_id=sku)
+        assert result["data"]["completed_orders"] > 0
+        assert result["data"]["order_scope"] == "orders_containing_sku"
+        assert result["missing_fields"] == ["sku_level_funnel"]
+        assert "impressions" not in result["data"]
+        assert tool_get_douyin_local_funnel(*args, sku_id="unknown")["error_code"] == "SKU_MAPPING_CONFLICT"
+
+
 def test_snapshot_expired_and_fault_timeout():
     c = get_connection(":memory:")
     init_db(c)

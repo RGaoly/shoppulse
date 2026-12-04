@@ -1,4 +1,4 @@
-from backend.agent.orchestrator import run_agent_turn
+from backend.agent.orchestrator import run_offline_turn as run_agent_turn
 from backend.core.db import get_connection, init_db
 from backend.core.importer import load_sandbox_scenario
 

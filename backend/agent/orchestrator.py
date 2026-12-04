@@ -3,11 +3,8 @@ import sqlite3
 import uuid
 from typing import Any, Dict, List, Optional, Set
 
-from backend.agent.llm_client import (
-    classify_intent_with_llm,
-    generate_consultant_reply,
-    resolve_llm_config,
-)
+from backend.agent.llm_client import LLMCallError, resolve_llm_config
+from backend.agent.planner import run_planned_turn
 from backend.core.db import get_store
 from backend.core.guardrails import check_compliance_violation, evaluate_guardrails
 from backend.core.tools import (
@@ -194,7 +191,7 @@ def _generate_proactive_bundles(
     return ranked[:3]
 
 
-def run_agent_turn(
+def run_offline_turn(
     conn: sqlite3.Connection,
     store_id: str,
     data_mode: str,
@@ -203,8 +200,6 @@ def run_agent_turn(
     end_date: str = DEFAULT_END,
     fault_tools: Optional[Set[str]] = None,
     has_time_slot: bool = False,
-    history: Optional[List[Dict[str, str]]] = None,
-    llm_config: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     store = get_store(conn, store_id, data_mode)
     if not store:
@@ -230,12 +225,7 @@ def run_agent_turn(
     recommended_bundles: List[Dict[str, Any]] = []
     ads_card: Optional[Dict[str, Any]] = None
 
-    llm_cfg = resolve_llm_config(llm_config)
     cls = _classify_intent(message, has_time_slot=has_time_slot)
-    if llm_cfg and cls["intent"] != "compliance_violation":
-        llm_cls = classify_intent_with_llm(message, history, llm_cfg)
-        if llm_cls:
-            cls = llm_cls
     intent = cls["intent"]
     sub_intent = cls["sub_intent"]
 
@@ -614,57 +604,11 @@ def run_agent_turn(
         summary_parts.append(f"【样本不足提示】当前仅有 {sdata['history_days_present']} 天数据（不足 3 天对比门槛），已触发 R008，禁止做长期趋势外推。")
 
     diag_status = "partial" if (missing_fields or (ops_res and ops_res["status"] == "error")) else "completed"
-    deterministic_summary = " ".join(summary_parts)
-    final_summary = deterministic_summary
-    llm_meta: Dict[str, Any] = {"used": False, "provider": None, "model": None}
-
-    if llm_cfg:
-        facts = {
-            "store_name": store["store_name"],
-            "data_mode": data_mode,
-            "snapshot_id": snap,
-            "intent": intent,
-            "diagnosis_status": diag_status,
-            "decision": guard["decision"],
-            "ops_failed": bool(ops_res and ops_res["status"] == "error"),
-            "deterministic_summary": deterministic_summary,
-            "findings": findings,
-            "rule_hits": guard["rule_hits"],
-            "recommended_bundles": recommended_bundles,
-            "ads_card": ads_card,
-            "actions": [{"title": a["title"], "watch_metric": a["watch_metric"]} for a in actions],
-            "missing_fields": sorted(set(missing_fields + guard["missing_fields"])),
-        }
-        try:
-            gen = generate_consultant_reply(message=message, history=history, facts=facts, cfg=llm_cfg)
-            if gen and gen.get("text"):
-                final_summary = gen["text"]
-                llm_meta = {
-                    "used": True,
-                    "provider": llm_cfg["provider"],
-                    "model": gen["model"],
-                    "latency_ms": gen["latency_ms"],
-                }
-            else:
-                llm_meta = {
-                    "used": False,
-                    "provider": llm_cfg["provider"],
-                    "model": llm_cfg["model"],
-                    "fallback_reason": "safety_or_empty_fallback",
-                }
-        except Exception as exc:
-            llm_meta = {
-                "used": False,
-                "provider": llm_cfg["provider"],
-                "model": llm_cfg["model"],
-                "fallback_reason": str(exc)[:160],
-            }
-
     return {
         "intent": intent,
         "diagnosis_status": diag_status,
         "decision": guard["decision"],
-        "summary": final_summary,
+        "summary": " ".join(summary_parts),
         "findings": findings,
         "rule_hits": guard["rule_hits"],
         "recommended_bundles": recommended_bundles,
@@ -674,5 +618,49 @@ def run_agent_turn(
         "data_mode": data_mode,
         "snapshot_id": snap,
         "tool_trace": trace,
-        "llm_meta": llm_meta,
     }
+
+
+def run_agent_turn(
+    conn: sqlite3.Connection,
+    store_id: str,
+    data_mode: str,
+    message: str,
+    start_date: str = DEFAULT_START,
+    end_date: str = DEFAULT_END,
+    fault_tools: Optional[Set[str]] = None,
+    has_time_slot: bool = False,
+    llm_config: Optional[Dict[str, Any]] = None,
+    owner_id: str = "",
+    session_id: Optional[str] = None,
+    allow_server_key: bool = True,
+) -> Dict[str, Any]:
+    cfg = resolve_llm_config(llm_config, allow_server_key=allow_server_key)
+    store = get_store(conn, store_id, data_mode)
+    if cfg and store:
+        try:
+            return run_planned_turn(
+                conn, store, message, cfg, start_date=start_date, end_date=end_date,
+                owner_id=owner_id, session_id=session_id, faults=fault_tools,
+            )
+        except LLMCallError as exc:
+            failure = exc.error_source
+        except ValueError as exc:
+            if str(exc) == "SESSION_NOT_AVAILABLE":
+                raise
+            failure = "plan_or_validation_failed"
+        except (TypeError, AttributeError, KeyError, IndexError):
+            failure = "invalid_model_response"
+        fallback = {
+            "intent": "clarification_needed", "diagnosis_status": "partial", "decision": "needs_data",
+            "summary": "模型诊断未完成或未通过校验。本轮未采纳模型推断；可重试，或使用独立看板和测算工具。",
+            "findings": [], "rule_hits": [], "actions": [], "missing_fields": [],
+            "tool_trace": [], "data_mode": data_mode, "snapshot_id": store["snapshot_id"],
+            "recommended_bundles": [], "ads_card": None,
+        }
+    else:
+        failure = "llm_not_configured" if not cfg else "store_not_available"
+        fallback = run_offline_turn(conn, store_id, data_mode, message, start_date, end_date, fault_tools, has_time_slot)
+        fallback["summary"] = "【离线确定性模式】" + fallback["summary"]
+    fallback["llm_meta"] = {"used": False, "mode": "degraded", "fallback_reason": failure}
+    return fallback

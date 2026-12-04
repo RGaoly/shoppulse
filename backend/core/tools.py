@@ -50,7 +50,8 @@ def _validate_ctx(
 
 
 def _load_orders_with_items(
-    conn: sqlite3.Connection, store_id: str, start_date: str, end_date: str, channel: str = "all"
+    conn: sqlite3.Connection, store_id: str, start_date: str, end_date: str, channel: str = "all",
+    sku_id: str = "all",
 ) -> List[Dict[str, Any]]:
     if channel == "all":
         orders = conn.execute(
@@ -83,12 +84,13 @@ def _load_orders_with_items(
     for o in orders:
         od = dict(o)
         od["items"] = by_order.get(od["order_uid"], [])
-        out.append(od)
+        if sku_id == "all" or any(item["sku_id"] == sku_id for item in od["items"]):
+            out.append(od)
     return out
 
 
-def _summarize_period(conn: sqlite3.Connection, store: dict, start_date: str, end_date: str, channel: str = "all") -> Dict[str, Any]:
-    orders = _load_orders_with_items(conn, store["store_id"], start_date, end_date, channel)
+def _summarize_period(conn: sqlite3.Connection, store: dict, start_date: str, end_date: str, channel: str = "all", sku_id: str = "all") -> Dict[str, Any]:
+    orders = _load_orders_with_items(conn, store["store_id"], start_date, end_date, channel, sku_id)
     d1 = date.fromisoformat(start_date)
     d2 = date.fromisoformat(end_date)
     num_days = max(1, (d2 - d1).days + 1)
@@ -116,11 +118,17 @@ def _summarize_period(conn: sqlite3.Connection, store: dict, start_date: str, en
         bucket["contribution_profit_fen"] += calc["order_contribution_profit_pre_ad_fen"]
 
     # Ad spend from ops_and_traffic_daily
-    ad_row = conn.execute(
-        "SELECT COALESCE(SUM(daily_ad_spend_fen), 0) AS ad FROM ops_and_traffic_daily WHERE store_id = ? AND biz_date BETWEEN ? AND ?",
-        (store["store_id"], start_date, end_date),
-    ).fetchone()
-    total_ad_fen = int(ad_row["ad"]) if ad_row else 0
+    ad_rows = conn.execute(
+        """SELECT channel, SUM(daily_ad_spend_fen) AS ad, COUNT(*) AS days FROM ops_and_traffic_daily
+           WHERE store_id = ? AND biz_date BETWEEN ? AND ? AND (? = 'all' OR channel = ?) GROUP BY channel""",
+        (store["store_id"], start_date, end_date, channel, channel),
+    ).fetchall()
+    ad_days = {row["channel"]: row["days"] for row in ad_rows}
+    expected_channels = store["active_channels"] if channel == "all" else [channel]
+    missing_ad_days = store["data_mode"] == "merchant" and any(
+        ad_days.get(name, 0) < num_days for name in expected_channels
+    )
+    total_ad_fen = sum(row["ad"] for row in ad_rows)
 
     avg_profit_dec = (Decimal(total_profit) / Decimal(completed_orders)) if completed_orders > 0 else None
     avg_profit_int = round_half_up_int(avg_profit_dec) if avg_profit_dec is not None else None
@@ -152,6 +160,8 @@ def _summarize_period(conn: sqlite3.Connection, store: dict, start_date: str, en
 
     warnings = sorted(set(be_warns + op_warns))
     missing_fields = []
+    if missing_ad_days:
+        missing_fields.append("ad_spend_coverage")
     if store["monthly_fixed_cost_fen"] is None:
         missing_fields.append("monthly_fixed_cost")
     if partial_channels:
@@ -174,9 +184,9 @@ def _summarize_period(conn: sqlite3.Connection, store: dict, start_date: str, en
         "total_contribution_profit_fen": total_profit,
         "avg_contribution_profit_fen": avg_profit_int,
         "contribution_margin_rate": margin_rate,
-        "total_ad_spend_fen": total_ad_fen,
+        "total_ad_spend_fen": None if missing_ad_days else total_ad_fen,
         "order_cac_fen": None,
-        "daily_operating_profit_fen": daily_op_profit,
+        "daily_operating_profit_fen": None if missing_ad_days else daily_op_profit,
         "baseline_break_even_orders": store["baseline_break_even_orders"],
         "dynamic_break_even_orders": dyn_be,
         "missing_channels": missing_channels,
@@ -208,8 +218,13 @@ def tool_get_store_sales_overview(
     curr = _summarize_period(conn, store, start_date, end_date, channel)
     d1, d2 = date.fromisoformat(start_date), date.fromisoformat(end_date)
     span = (d2 - d1).days + 1
-    prev_end = (d1 - timedelta(days=1)).isoformat()
-    prev_start = (d1 - timedelta(days=span)).isoformat()
+    if compare_to == "previous_period":
+        prev_start, prev_end = d1 - timedelta(days=span), d1 - timedelta(days=1)
+    elif compare_to == "last_week_same_days":
+        prev_start, prev_end = d1 - timedelta(days=7), d2 - timedelta(days=7)
+    else:
+        return _envelope("error", store, error_code="INVALID_PARAMETER", t0=t0)
+    prev_start, prev_end = prev_start.isoformat(), prev_end.isoformat()
     prev = _summarize_period(conn, store, prev_start, prev_end, channel)
 
     delta_orders = curr["completed_orders"] - prev["completed_orders"]
@@ -247,6 +262,8 @@ def tool_get_channel_and_ops_breakdown(
         return err
     if fault_tools and "get_channel_and_ops_breakdown" in fault_tools:
         return _envelope("error", store, error_code="DATA_SOURCE_TIMEOUT", warnings=["OPS_API_TIMEOUT"], t0=t0)
+    if dimension not in {"all", "channel_funnel", "sku_matrix", "ops_inventory"}:
+        return _envelope("error", store, error_code="INVALID_PARAMETER", t0=t0)
 
     d1, d2 = date.fromisoformat(start_date), date.fromisoformat(end_date)
     span = (d2 - d1).days + 1
@@ -319,10 +336,12 @@ def tool_get_channel_and_ops_breakdown(
             "unavailable_skus": unavail_skus,
         },
     }
+    if dimension != "all":
+        data = {dimension: data[dimension]}
     missing = []
-    if data["ops_inventory"]["avg_prep_minutes"] is None:
+    if "ops_inventory" in data and data["ops_inventory"]["avg_prep_minutes"] is None:
         missing.append("avg_prep_minutes")
-    if data["ops_inventory"]["stock_status"] is None:
+    if "ops_inventory" in data and data["ops_inventory"]["stock_status"] is None:
         missing.append("stock_status")
     return _envelope("partial" if missing else "ok", store, data=data, missing_fields=missing, t0=t0)
 
@@ -343,6 +362,21 @@ def tool_get_douyin_local_funnel(
         return err
     if fault_tools and "get_douyin_local_funnel" in fault_tools:
         return _envelope("error", store, error_code="DATA_SOURCE_TIMEOUT", t0=t0)
+
+    if sku_id != "all":
+        sku = conn.execute("SELECT 1 FROM sku_master WHERE store_id=? AND sku_id=?", (store_id, sku_id)).fetchone()
+        if not sku:
+            return _envelope("error", store, error_code="SKU_MAPPING_CONFLICT", t0=t0)
+        sales = _summarize_period(conn, store, start_date, end_date, "douyin", sku_id)
+        data = {
+            "order_scope": "orders_containing_sku",
+            "completed_orders": sales["completed_orders"],
+            "avg_redeemed_revenue_fen": round_half_up_int(Decimal(sales["net_revenue_fen"]) / sales["completed_orders"])
+            if sales["completed_orders"] else None,
+            "redeemed_contribution_profit_pre_ad_fen": sales["avg_contribution_profit_fen"],
+        }
+        return _envelope("partial", store, data=data, missing_fields=["sku_level_funnel"],
+                         warnings=["PLATFORM_FUNNEL_IS_CHANNEL_LEVEL"], t0=t0)
 
     d1, d2 = date.fromisoformat(start_date), date.fromisoformat(end_date)
     span = (d2 - d1).days + 1

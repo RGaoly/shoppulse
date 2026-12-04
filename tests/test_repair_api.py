@@ -158,7 +158,10 @@ def test_polish_four_edge_cases(client):
     assert "暂不判断门店履约是否健康" in res_c["summary"]
 
 
-def test_llm_providers_and_safety_fallback(client, monkeypatch):
+def test_llm_providers_and_unconfigured_connection(client, monkeypatch):
+    for env in ("SHOPPULSE_LLM_API_KEY", "DEEPSEEK_API_KEY", "ARK_API_KEY",
+                "DASHSCOPE_API_KEY", "ZHIPU_API_KEY", "MOONSHOT_API_KEY"):
+        monkeypatch.delenv(env, raising=False)
     # 1. Providers endpoint lists Chinese LLM presets with official DeepSeek model
     prov = client.get("/api/llm/providers").json()
     assert {"deepseek", "doubao", "qwen", "zhipu", "kimi"}.issubset(set(prov["presets"].keys()))
@@ -176,49 +179,25 @@ def test_llm_providers_and_safety_fallback(client, monkeypatch):
     assert "[REDACTED]" in llm_client.redact_secrets("Authorization: Bearer sk-abc123456789")
     assert "sk-abc123456789" not in llm_client.redact_secrets("key=sk-abc123456789")
 
-    # 3. Mocked LLM response works for normal query & preserves deterministic facts
-    def fake_post(cfg, messages, **kwargs):
-        if "意图路由器" in messages[0]["content"]:
-            return {"content": '{"intent": "profit_erosion", "sub_intent": null}', "latency_ms": 12, "model": "deepseek-flash"}
-        return {"content": "当前单量涨到165单但日亏639.67元，核心是补贴压低单均贡献至3.80元。建议先关叠加满减。", "latency_ms": 45, "model": "deepseek-flash"}
-    monkeypatch.setattr(llm_client, "_post_chat_completions", fake_post)
-    r = client.post("/api/chat", json={
-        "store_id": "sandbox_store", "data_mode": "sandbox",
-        "message": "我感觉最近越卖越亏怎么回事",
-        "llm_config": {"provider": "deepseek", "api_key": "sk-test-dummy"},
-    }).json()
-    assert r["llm_meta"]["used"] is True
-    assert r["llm_meta"]["model"] == "deepseek-flash"
-    assert "639.67" in r["summary"]
 
-    # 4. Safety post-check blocks contradictory LLM health claim when ops tool fails
-    def bad_llm(cfg, messages, **kwargs):
-        if "意图路由器" in messages[0]["content"]:
-            return {"content": '{"intent": "revenue_decline", "sub_intent": null}', "latency_ms": 10, "model": "deepseek-flash"}
-        return {"content": "门店履约健康，可以直接投广。", "latency_ms": 20, "model": "deepseek-flash"}
-    monkeypatch.setattr(llm_client, "_post_chat_completions", bad_llm)
-    client.post("/api/sandbox/load/scenario_b")
-    r_bad = client.post("/api/chat", json={
-        "store_id": "sandbox_store", "data_mode": "sandbox",
-        "message": "这周生意怎么跌了？",
-        "fault_tools": ["get_channel_and_ops_breakdown"],
-        "llm_config": {"provider": "deepseek", "api_key": "sk-test-dummy"},
-    }).json()
-    assert r_bad["llm_meta"]["used"] is False
-    assert r_bad["llm_meta"]["fallback_reason"] == "safety_or_empty_fallback"
-    assert "门店履约健康" not in r_bad["summary"]
+def test_remote_chat_cannot_use_server_model_quota(client, monkeypatch):
+    from backend.agent import llm_client
+    from backend.main import app
 
-    # 5. Upstream timeout falls back to deterministic rule engine cleanly
-    def timeout_llm(cfg, messages, **kwargs):
-        raise llm_client.LLMCallError("网络或超时异常：TimeoutError", error_source="proxy_or_network", request_url="https://api.deepseek.com/chat/completions")
-    monkeypatch.setattr(llm_client, "_post_chat_completions", timeout_llm)
-    r_to = client.post("/api/chat", json={
-        "store_id": "sandbox_store", "data_mode": "sandbox",
-        "message": "这周生意怎么跌了？",
-        "llm_config": {"provider": "deepseek", "api_key": "sk-test-dummy"},
-    }).json()
-    assert r_to["llm_meta"]["used"] is False
-    assert "超时" in (r_to["llm_meta"].get("fallback_reason") or "")
-    assert r_to["summary"]
+    monkeypatch.setenv("SHOPPULSE_LLM_PROVIDER", "deepseek")
+    monkeypatch.setenv("SHOPPULSE_LLM_API_KEY", "server-test-placeholder")
+    calls = []
 
+    def unavailable(config, *args, **kwargs):
+        calls.append(config["config_source"])
+        raise llm_client.LLMCallError("test transport", error_source="upstream_llm", request_url="")
+
+    monkeypatch.setattr(llm_client, "_post_chat_completions", unavailable)
+    payload = {"message": "这周生意怎么跌了？"}
+    assert client.post("/api/chat", json=payload).json()["llm_meta"]["fallback_reason"] == "llm_not_configured"
+    assert calls == []
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as local:
+        assert local.post("/api/chat", json=payload, headers={"Origin": "https://foreign.invalid"}).json()["llm_meta"]["fallback_reason"] == "llm_not_configured"
+        assert local.post("/api/chat", json=payload).json()["llm_meta"]["fallback_reason"] == "upstream_llm"
+    assert calls == ["env"]
 

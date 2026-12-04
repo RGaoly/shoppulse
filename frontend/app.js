@@ -5,7 +5,7 @@ let current = sandbox;
 let merchant = JSON.parse(localStorage.getItem('shoppulse_import') || 'null');
 let busy = false;
 let snapshot = '';
-let chatHistory = [];
+let agentSessionId = null;
 const llmPresets = {
   deepseek: { model: 'deepseek-flash', base_url: 'https://api.deepseek.com' },
   doubao: { model: 'doubao-1-5-pro-32k-250115', base_url: 'https://ark.cn-beijing.volces.com/api/v3' },
@@ -29,7 +29,7 @@ function updateLlmBadge() {
     b.textContent = 'AI · ' + (llmConfig.model || llmConfig.provider);
     b.className = 'badge ok';
   } else if (serverLlm.configured) {
-    b.textContent = 'AI · ' + ((llmConfig && llmConfig.model) || serverLlm.model || serverLlm.provider) + '（.env）';
+    b.textContent = 'AI · ' + (serverLlm.model || serverLlm.provider) + '（.env）';
     b.className = 'badge ok';
   } else {
     b.textContent = '规则引擎（降级模式）';
@@ -75,7 +75,7 @@ function saveLlmConfig() {
   updateLlmBadge();
   $('llmOut').textContent = cfg.api_key
     ? '已切换到 AI 模式：' + cfg.provider + ' / ' + cfg.model + '（Key 仅保存在当前标签页会话中）。'
-    : '已保存模型覆盖配置：' + cfg.provider + ' / ' + cfg.model + '（复用本地 .env 中的 API Key）。';
+    : '正在使用本地 .env 的模型与服务地址；页面不能覆盖服务端配置。';
 }
 function clearLlmConfig() {
   llmConfig = null;
@@ -135,7 +135,7 @@ function number(id, min=0, max=1e9, optional=false, integer=false) {
 }
 async function api(path, options) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), path === '/api/chat' ? 65000 : 30000);
   try {
     const r = await fetch(path, {...options,signal:controller.signal,cache:'no-store'});
     let d;
@@ -176,11 +176,12 @@ async function perform(task, output, message='正在处理…') {
 }
 async function dashboard(target=current) {
   const d = await api('/api/store/dashboard?' + new URLSearchParams(target));
-  if (current.store_id !== target.store_id || (snapshot && snapshot !== d.store.snapshot_id)) {
+  if (current.store_id !== target.store_id || current.data_mode !== target.data_mode ||
+      (snapshot && snapshot !== d.store.snapshot_id)) {
     $('chatBody').replaceChildren();
     $('bundleOut').replaceChildren();
     $('adsOut').replaceChildren();
-    chatHistory = [];
+    agentSessionId = null;
   }
   if (current.data_mode !== target.data_mode) {
     for (const id of ['aBudget','aProf','aRed','aRatio','bPrice','bDisc','bFul','subsidy','orderPack','techRate']) {
@@ -189,6 +190,7 @@ async function dashboard(target=current) {
   }
   current = target;
   snapshot = d.store.snapshot_id;
+  await refreshStrategies();
   const s = d.sales.data;
   $('storeTitle').textContent = d.store.store_name;
   $('modeBadge').textContent = target.data_mode.toUpperCase();
@@ -253,18 +255,135 @@ function applyPatch() {
   });
 }
 function ruleLine(r) { return node('div',r.rule_id+' '+r.status+' · '+r.message); }
+function openMerchantWorkspace() {
+  return perform(async () => {
+    const store = await post('/api/merchant', {});
+    const today = new Date().toISOString().slice(0,10);
+    merchant = {...store, start_date: merchant?.start_date || today, end_date: merchant?.end_date || today};
+    localStorage.setItem('shoppulse_import', JSON.stringify(merchant));
+    await dashboard(merchant);
+  });
+}
+$('merchantParameterForm').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget, fields = new FormData(form);
+  const raw = fields.get('value').trim();
+  const source = fields.get('source');
+  const value = source === 'missing' ? null : /^-?\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : raw;
+  return perform(async () => {
+    await post('/api/merchant/'+current.store_id+'/model', {
+      key: fields.get('key').trim(), value, source, evidence: fields.get('evidence').trim(),
+      valid_from: fields.get('valid_from') || null, valid_through: fields.get('valid_through') || null
+    });
+    form.reset();
+    await refreshStrategies();
+  });
+};
+$('merchantStrategyForm').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget, fields = new FormData(form);
+  const fen = name => Math.round(Number(fields.get(name))*100);
+  const economics = prefix => ({
+    orders: Number(fields.get(prefix+'_orders')),
+    net_revenue_fen: fen(prefix+'_revenue'),
+    variable_cost_fen: fen(prefix+'_cost')
+  });
+  return perform(async () => {
+    await post('/api/merchant/'+current.store_id+'/strategies', {
+      title: fields.get('title').trim(), hypothesis: fields.get('hypothesis').trim(),
+      conditions: fields.get('conditions').trim(), evidence_ids: fields.getAll('evidence_ids'),
+      baseline: economics('baseline'), forecast: economics('forecast'), budget_fen: fen('budget'),
+      baseline_sample_count: Number(fields.get('baseline_sample_count'))
+    });
+    form.reset();
+    await refreshStrategies();
+  });
+};
+async function refreshStrategies() {
+  const list = $('strategyList');
+  $('merchantEntry').hidden = current.data_mode !== 'merchant';
+  if (current.data_mode !== 'merchant') {
+    list.replaceChildren();
+    $('strategyEvidence').replaceChildren();
+    return;
+  }
+  const path = '/api/merchant/' + current.store_id;
+  const [{strategies}, {parameters}] = await Promise.all([api(path+'/strategies'), api(path+'/model')]);
+  const select = $('strategyEvidence');
+  const selected = new Set([...select.selectedOptions].map(option => option.value));
+  select.replaceChildren(...parameters.map(p => new Option(
+    [p.key, p.value ?? '缺失', p.valid_from, p.valid_through, p.evidence].filter(v => v != null).join(' · '),
+    p.record_id, false, selected.has(p.record_id)
+  )));
+  list.replaceChildren();
+  const valuesById = new Map(parameters.map(p => [p.record_id, p.value]));
+  for (const strategy of strategies) {
+    const exp = strategy.experiment;
+    const card = node('div',null,'card-box');
+    card.append(node('strong', strategy.title),node('p',strategy.hypothesis+' · '+strategy.conditions),
+      node('p','预测增量利润 '+money(strategy.predicted_incremental_profit_fen)+' · 预算 '+money(strategy.budget_fen)));
+    card.append(node('p','基线贡献 '+money(strategy.baseline_contribution_fen)+' · 预测贡献 '+money(strategy.forecast_contribution_fen)));
+    if (strategy.baseline_quality === 'limited_sample') card.append(node('p','单个样本不能代表全天经营表现；仅可作为待验证基线。'));
+    if (exp) card.append(node('p',exp.status+' · '+exp.start+' 至 '+exp.end+' · '+exp.comparable_window));
+    if (exp?.evaluation) {
+      card.append(node('p','实际增量 '+money(exp.evaluation.actual_incremental_profit_fen)+' · 预测偏差 '+money(exp.evaluation.prediction_error_fen)),
+        node('p',exp.evaluation.feedback+' · '+exp.evaluation.next_decision));
+      const calibration = valuesById.get(exp.evaluation.calibration_id);
+      if (calibration != null) card.append(node('p','经营模型校准：'+money(calibration)+'/单（实际贡献）'));
+    }
+    const button = (label, operation) => {
+      const b = node('button',label,'btn sm');
+      b.onclick = () => perform(async () => { await operation(); await refreshStrategies(); });
+      card.append(b);
+    };
+    if (!exp && strategy.predicted_incremental_profit_fen > 0) {
+      button('确认手工实验', async () => {
+        const dates = prompt('开始日、结束日、可比时段（例如 2026-07-01,2026-07-07,16:00-17:00）');
+        if (!dates) return;
+        const [start,end,comparable_window] = dates.split(',').map(x=>x.trim());
+        const stop_conditions = prompt('提前终止条件');
+        if (!stop_conditions) return;
+        await post(path+'/strategies/'+strategy.strategy_id+'/confirm',
+          {start,end,comparable_window,stop_conditions,target_incremental_profit_fen:strategy.predicted_incremental_profit_fen});
+      });
+    } else if (exp?.status === 'confirmed') {
+      button('标记已手工开始', () => post(path+'/experiments/'+exp.experiment_id,{status:'running'},'PATCH'));
+    } else if (exp && ['running','stopped'].includes(exp.status) && !exp.evaluation) {
+      button('录入结果', async () => {
+        const input = prompt('实际订单数、净收入(元)、变动成本(元)、额外支出(元)，逗号分隔');
+        if (!input) return;
+        const values = input.split(',').map(s=>s.trim());
+        const [orders,revenue,cost,spend] = values.map(Number);
+        if (values.length !== 4 || values.some(s=>!s) || !Number.isInteger(orders) ||
+            !Number.isFinite(revenue) || [orders,cost,spend].some(n=>!Number.isFinite(n)||n<0)) throw Error('实际结果无效');
+        const feedback = prompt('店主反馈');
+        if (!feedback) return;
+        const next_decision = prompt('后续：iterate（调整）/stop（停止）/repeat（重复）/insufficient_evidence（证据不足）');
+        if (!next_decision) return;
+        await post(path+'/experiments/'+exp.experiment_id+'/results',
+          {totals:{orders,net_revenue_fen:Math.round(revenue*100),variable_cost_fen:Math.round(cost*100)},
+           actual_spend_fen:Math.round(spend*100),feedback,next_decision});
+      });
+    }
+    if (exp && ['confirmed','running'].includes(exp.status)) {
+      button('停止', () => post(path+'/experiments/'+exp.experiment_id,{status:'stopped'},'PATCH'));
+    }
+    list.append(card);
+  }
+}
 function sendPrompt(text) {
   const msg=text || $('chatInput').value.trim();
   if (!msg || busy) return;
   return perform(async () => {
     const fault=$('chkFaultOps').checked?['get_channel_and_ops_breakdown']:[];
-    const payload={...current,message:msg,fault_tools:fault,history:chatHistory.slice(-6)};
-    if (llmConfig && (llmConfig.api_key || serverLlm.configured)) payload.llm_config = llmConfig;
+    const payload={...current,message:msg,fault_tools:fault,session_id:agentSessionId};
+    if (llmConfig?.api_key) payload.llm_config = llmConfig;
     const d=await post('/api/chat',payload);
     $('chatInput').value='';
-    chatHistory.push({role:'user',content:msg},{role:'assistant',content:d.summary});
+    if (d.session_id) agentSessionId = d.session_id;
+    await refreshStrategies();
     const box=node('div',null,'msg ai');
-    const metaTag = d.llm_meta?.used ? (' · AI ' + d.llm_meta.model + ' (' + d.llm_meta.latency_ms + 'ms)') : (d.llm_meta?.fallback_reason ? ' · AI 降级为规则引擎' : '');
+    const metaTag = d.llm_meta?.used ? (' · AI ' + d.llm_meta.model + ' (' + d.llm_meta.latency_ms + 'ms)') : (d.llm_meta?.mode === 'degraded' ? ' · 降级（非 AI 诊断）' : '');
     box.append(node('strong',d.decision.toUpperCase()+' · '+d.intent),node('div','快照 '+d.snapshot_id+metaTag),node('p',d.summary.replace(/\*\*/g,'')));
     for(const prompt of d.clarification_options || []) {
       const b=node('button',prompt,'chip'); b.onclick=() => sendPrompt(prompt); box.append(b);

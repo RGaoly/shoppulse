@@ -118,7 +118,7 @@
             <option value="qwen">通义千问 · 百炼</option>
             <option value="zhipu">智谱清言 · GLM</option>
             <option value="kimi">Kimi · 月之暗面</option>
-            <option value="custom">自定义 OpenAI 兼容</option>
+            <option value="custom">自定义 OpenAI 兼容（仅服务端配置）</option>
           </select>
         </div>
         <div class="field-row"><span>API Key（仅存本页会话，不落盘）</span><input id="llmKey" type="password" placeholder="粘贴你的 API Key" style="width:180px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;" /></div>
@@ -203,6 +203,51 @@
       <div class="card-box">
         <div style="font-weight:600;margin-bottom:6px;">我的经营行动（7天闭环复盘清单）</div>
         <div id="actionsList" style="font-size:12px;color:var(--muted);">点击左侧 AI 建议中的「加入行动」即可追踪执行状态。</div>
+      </div>
+      <div class="card-box">
+        <strong>商户策略与手工实验</strong>
+        <button class="btn sm" onclick="openMerchantWorkspace()">打开商户工作区</button>
+        <div id="merchantEntry" hidden>
+          <details>
+            <summary>记录观测或经营参数</summary>
+            <form id="merchantParameterForm">
+              <label class="field-row"><span>参数键</span><input name="key" required maxlength="104" placeholder="hourly.offline.1600.guests"></label>
+              <label class="field-row"><span>值（缺失时留空）</span><input name="value" maxlength="120"></label>
+              <label class="field-row"><span>来源类型</span><select name="source">
+                <option value="user_stated">店主陈述</option><option value="actual">实际记录</option>
+                <option value="market_estimate">市场估算</option><option value="simulation_assumption">模拟假设</option>
+                <option value="missing">缺失</option>
+              </select></label>
+              <label class="field-row"><span>起始日期</span><input name="valid_from" type="date"></label>
+              <label class="field-row"><span>截止日期</span><input name="valid_through" type="date"></label>
+              <label class="field-row"><span>证据（时段、来源或记录口径）</span><input name="evidence" maxlength="240" required></label>
+              <button type="submit" class="btn sm">保存参数</button>
+            </form>
+          </details>
+          <details>
+            <summary>新建候选策略</summary>
+            <form id="merchantStrategyForm">
+              <label class="field-row"><span>策略名称</span><input name="title" required maxlength="120"></label>
+              <label class="field-row"><span>待验证假设</span><input name="hypothesis" required maxlength="240"></label>
+              <label class="field-row"><span>适用条件</span><input name="conditions" required maxlength="240"></label>
+              <label class="field-row"><span>选择证据（可多选）</span><select id="strategyEvidence" name="evidence_ids" multiple required></select></label>
+              <fieldset><legend>基线（同类时段）</legend>
+                <label class="field-row"><span>订单数</span><input name="baseline_orders" type="number" min="0" step="1" required></label>
+                <label class="field-row"><span>净收入（元）</span><input name="baseline_revenue" type="number" step="0.01" required></label>
+                <label class="field-row"><span>变动成本（元）</span><input name="baseline_cost" type="number" min="0" step="0.01" required></label>
+                <label class="field-row"><span>基线观测次数</span><input name="baseline_sample_count" type="number" min="1" max="366" step="1" value="1" required></label>
+              </fieldset>
+              <fieldset><legend>同类时段预测（假设）</legend>
+                <label class="field-row"><span>订单数</span><input name="forecast_orders" type="number" min="0" step="1" required></label>
+                <label class="field-row"><span>净收入（元）</span><input name="forecast_revenue" type="number" step="0.01" required></label>
+                <label class="field-row"><span>变动成本（元）</span><input name="forecast_cost" type="number" min="0" step="0.01" required></label>
+              </fieldset>
+              <label class="field-row"><span>额外预算（元）</span><input name="budget" type="number" min="0" step="0.01" required></label>
+              <button type="submit" class="btn sm">测算并保存候选</button>
+            </form>
+          </details>
+        </div>
+        <div id="strategyList"></div>
       </div>
     </div>
 

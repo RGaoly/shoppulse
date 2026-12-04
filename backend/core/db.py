@@ -25,6 +25,31 @@ def init_db(conn: sqlite3.Connection) -> None:
     sql = SCHEMA_PATH.read_text(encoding="utf-8")
     conn.executescript(sql)
     conn.commit()
+    migrate_db(conn)
+
+
+MIGRATIONS = {3: "003_model", 4: "004_experiments"}
+
+
+def migrate_db(conn: sqlite3.Connection, target: int | None = None) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)")
+    applied = {row[0] for row in conn.execute("SELECT version FROM schema_migrations")}
+    target = max(MIGRATIONS) if target is None else target
+    for version in sorted(applied - {v for v in MIGRATIONS if v <= target}, reverse=True):
+        _migration(conn, version, "down")
+    for version in sorted(v for v in MIGRATIONS if v <= target and v not in applied):
+        _migration(conn, version, "up")
+
+
+def _migration(conn, version, direction):
+    sql = (SCHEMA_PATH.parent / f"{MIGRATIONS[version]}.{direction}.sql").read_text(encoding="utf-8")
+    marker = (f"INSERT INTO schema_migrations VALUES ({version});" if direction == "up"
+              else f"DELETE FROM schema_migrations WHERE version={version};")
+    try:
+        conn.executescript(f"BEGIN IMMEDIATE;\n{sql}\n{marker}\nCOMMIT;")
+    except sqlite3.Error:
+        conn.rollback()
+        raise
 
 
 def now_iso() -> str:
