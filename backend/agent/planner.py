@@ -27,6 +27,7 @@ PLANNER_PROMPT = """你是 ShopPulse 的经营智能体。自行理解店主目�
 明确区分观察、计算、推测和假设模拟；不把平台归因量当真实增量。没有费率、成本或增量率时不要猜成真实值，
 有明确假设可以计算条件结果并说明限制。合规判断要理解否定、引用和合规替代；不得提出违规动作。
 经营事实只能从店主本轮明确陈述写入，不能把估算或上轮模型结论当事实。不要猜测缺项或把沙盒当真实店。
+优先把回答所需的每项数值键放入 finish_turn.result_refs，服务端负责展示，summary 只写简短解释。
 用 finish_turn 给结论，不能直接发自由文本。summary 和动作 text 中所有数字（包括日期、比例及金额）必须引用工具实际给出的
 number_refs 键，例如 [[e1.daily_avg_orders]]；单位由字段口径决定（后缀 _fen 将显示为元）。
 时间范围也须引用 period.start_date 和 period.end_date，或写“所查期间”。请直接使用 [[证据键]]，不要附加括号中的原始数值或重复单位。
@@ -76,7 +77,7 @@ def _render(template, refs):
             return f"¥{value / 100:.2f}"
         if metric.endswith("_yuan"):
             return f"¥{value:.2f}"
-        if metric.endswith(("_rate", "_pct", "_ratio")):
+        if metric.endswith(("_rate", "_pct", "_ratio", "_share")):
             return f"{value:.2%}"
         return str(value)
 
@@ -116,6 +117,14 @@ def _requested_scope(conn, store, start_date, end_date):
 
 def _finish(args, refs, observations):
     summary, used = _render(args.summary, refs)
+    for ref in dict.fromkeys(args.result_refs):
+        if ref not in refs:
+            raise ValueError("UNKNOWN_EVIDENCE_REFERENCE")
+        if ref not in used:
+            label = refs[ref]["metric"]
+            rendered, _ = _render("[[" + ref + "]]", refs)
+            summary += f"\n{label}：{rendered}"
+            used.append(ref)
     if args.status == "completed" and not used and any(refs) and args.compliance != "prohibited":
         raise ValueError("EXPECTED_GROUNDED_FINDINGS")
     actions = []
@@ -223,15 +232,18 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
         time_left = deadline - time.monotonic()
         if time_left <= 0:
             raise ValueError("AGENT_TIME_LIMIT")
-        agent_trace.append({"stage": "model_request", "purpose": "review" if tools == [REVIEW_TOOL] else "plan"})
+        request_event = {"stage": "model_request", "purpose": "review" if tools == [REVIEW_TOOL] else "plan"}
+        agent_trace.append(request_event)
         response = llm_client._post_chat_completions(config, msgs, tools=tools, temperature=0.0,
                                                      max_tokens=1600, timeout=min(15, time_left))
+        request_event.update(status="received", latency_ms=response.get("latency_ms", 0))
         if response.get("request_id"):
             request_ids.append(llm_client.minimize_text(response["request_id"], 128))
         latency_ms += response.get("latency_ms", 0)
         return response
 
     previous_error = None
+    attempted_tools = 0
     for round_index in range(PLAN_LIMIT):
         agent_trace.append({"stage": "planning_round", "round": round_index + 1})
         response = call_model(cfg, messages, tool_definitions())
@@ -247,6 +259,11 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
             event = {"stage": "tool", "tool": name if name in CONTRACTS else "unknown"}
             agent_trace.append(event)
             try:
+                if name != "finish_turn":
+                    if attempted_tools >= TOOL_LIMIT:
+                        event.update(status="error", error="TOOL_LIMIT")
+                        raise ValueError("TOOL_LIMIT")
+                    attempted_tools += 1
                 if name not in CONTRACTS:
                     raise ValueError("UNKNOWN_TOOL")
                 args = CONTRACTS[name][0].model_validate_json(call["function"]["arguments"])
@@ -279,8 +296,6 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
                         "llm_meta": {"used": True, "mode": "agent", "provider": cfg["provider"],
                                      "model": cfg["model"], "latency_ms": latency_ms, "request_ids": request_ids},
                     }
-                if len(trace) >= TOOL_LIMIT:
-                    raise ValueError("TOOL_LIMIT")
                 result = dispatch(conn, store, session, name, args, user_text, faults)
                 safe_args = args.model_dump(exclude={"source_quote"})
                 if name == "record_merchant_parameters":

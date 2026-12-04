@@ -124,6 +124,8 @@ class Finish(Args):
     status: Literal["completed", "partial", "needs_clarification"]
     compliance: Literal["allowed", "prohibited"]
     summary: Annotated[str, Field(min_length=1, max_length=1400)]
+    result_refs: Annotated[list[str], Field(max_length=16)] = Field(default_factory=list,
+        description="选择回答所需的 number_refs 键，服务端会附上实际字段和数值。summary 可只写简短定性说明。")
     actions: Annotated[list[Action], Field(max_length=4)] = Field(default_factory=list)
 
 
