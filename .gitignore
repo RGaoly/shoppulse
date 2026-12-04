@@ -1,0 +1,27 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+
+# Local secrets & environment
+.env
+.env.local
+.env.*.local
+
+# Runtime state, logs & local SQLite DB
+.run/
+logs/
+data/shoppulse.db
+data/shoppulse.db-shm
+data/shoppulse.db-wal
+*.sqlite3
+
+# macOS / Editor
+.DS_Store
+.vscode/
+.idea/

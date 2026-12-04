@@ -1,0 +1,7 @@
+sku_id,sku_name,retail_price_yuan,bom_cost_yuan,packaging_cost_yuan,merch_role,availability_status
+C001,冰美式,14.00,2.50,1.00,traffic,available
+C003,经典拿铁,22.00,4.50,1.20,core,available
+C005,燕麦拿铁,24.00,5.80,1.20,core,unavailable
+T001,茉莉鲜奶茶,18.00,4.20,1.10,core,available
+S001,开心果草莓特调,28.00,6.50,1.40,hero,available
+B001,手工黄油可颂,14.00,3.50,0.80,profit,available

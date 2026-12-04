@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>店掌脉 ShopPulse · 独立小店 AI 经营诊断与投放决策助手</title>
+<style>
+  :root {
+    --primary: #2563eb;
+    --primary-soft: #eff6ff;
+    --danger: #dc2626;
+    --danger-soft: #fef2f2;
+    --warn: #d97706;
+    --warn-soft: #fffbeb;
+    --ok: #059669;
+    --ok-soft: #ecfdf5;
+    --bg: #f8fafc;
+    --card: #ffffff;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --muted: #64748b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif; background: var(--bg); color: var(--text); font-size: 14px; }
+  header { background: var(--card); border-bottom: 1px solid var(--border); padding: 12px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; position: sticky; top: 0; z-index: 20; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+  .brand-badge { background: var(--primary); color: #fff; padding: 3px 8px; border-radius: 6px; font-size: 12px; }
+  .view-switch { display: inline-flex; background: #f1f5f9; border-radius: 8px; padding: 3px; }
+  .view-switch button { border: none; background: transparent; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; color: var(--muted); font-size: 13px; }
+  .view-switch button.active { background: var(--card); color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .meta-pill { font-size: 12px; color: var(--muted); background: #f1f5f9; padding: 4px 10px; border-radius: 999px; }
+  .layout { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; max-width: 1440px; margin: 16px auto; padding: 0 16px 24px; }
+  @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
+  .panel-head { padding: 12px 16px; border-bottom: 1px solid var(--border); font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .chat-body { padding: 16px; height: 560px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; background: #fcfdff; }
+  .msg { max-width: 92%; padding: 12px 14px; border-radius: 12px; line-height: 1.55; }
+  .msg.user { align-self: flex-end; background: var(--primary); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.ai { align-self: flex-start; background: var(--card); border: 1px solid var(--border); border-bottom-left-radius: 4px; width: 100%; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--border); background: #fff; }
+  .chip { background: var(--primary-soft); color: var(--primary); border: 1px solid #bfdbfe; padding: 5px 10px; border-radius: 999px; font-size: 12px; cursor: pointer; }
+  .chip:hover { background: #dbeafe; }
+  .chat-input { display: flex; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--border); background: #fff; }
+  .chat-input input { flex: 1; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; }
+  .btn { background: var(--primary); color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 13px; }
+  .btn.secondary { background: #f1f5f9; color: var(--text); border: 1px solid var(--border); }
+  .btn.danger { background: var(--danger); color: #fff; }
+  .btn.sm { padding: 4px 9px; font-size: 12px; }
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 600; margin-right: 4px; }
+  .badge.block { background: var(--danger-soft); color: var(--danger); }
+  .badge.warn { background: var(--warn-soft); color: var(--warn); }
+  .badge.ok { background: var(--ok-soft); color: var(--ok); }
+  .badge.info { background: var(--primary-soft); color: var(--primary); }
+  .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  .kpi { background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .kpi-label { font-size: 12px; color: var(--muted); }
+  .kpi-val { font-size: 20px; font-weight: 700; margin-top: 3px; }
+  .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .tabs { display: flex; border-bottom: 1px solid var(--border); background: #f8fafc; }
+  .tabs button { flex: 1; border: none; background: transparent; padding: 10px 8px; font-weight: 600; font-size: 13px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; }
+  .tabs button.active { color: var(--primary); border-bottom-color: var(--primary); background: #fff; }
+  .tab-pane { padding: 14px 16px; display: none; max-height: 510px; overflow-y: auto; }
+  .tab-pane.active { display: block; }
+  .scenario-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+  .scenario-btn { text-align: left; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; cursor: pointer; }
+  .scenario-btn:hover, .scenario-btn.active { border-color: var(--primary); background: var(--primary-soft); }
+  .field-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; font-size: 13px; }
+  .field-row input[type="number"], .field-row select { width: 120px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; }
+  .card-box { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: #f8fafc; }
+  details { margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; background: #f8fafc; font-size: 12px; }
+  pre { background: #0f172a; color: #e2e8f0; padding: 8px; border-radius: 6px; overflow-x: auto; font-size: 11px; margin: 6px 0 0; }
+  .lab-only { display: none; }
+  body.lab-mode .lab-only { display: block; }
+  .ch-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 0 16px 12px; border-bottom: 1px solid var(--border); }
+  .ch-item { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 7px 8px; text-align: center; font-size: 12px; }
+  .panel,.kpi,.msg,.chat-input input,.field-row input {min-width:0}
+  .msg,.meta-pill,#importOut {overflow-wrap:anywhere}
+  .msg button {white-space:nowrap;flex:none;min-height:36px}
+  fieldset {border:1px solid var(--border);border-radius:6px;margin:8px 0;min-width:0}
+  input[type=file] {max-width:63%}
+  button:disabled {opacity:.6;cursor:wait}
+  .notice {position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:50;background:#27364a;color:white;padding:8px 14px;border-radius:8px;max-width:92vw;width:max-content}
+  @media(max-width:480px){.layout{padding:0 6px}.msg.ai{max-width:100%}.msg .action{flex-wrap:wrap}.msg button{min-height:44px}.kpi-grid,.ch-bar{padding-left:6px;padding-right:6px}.kpi{padding:6px}.kpi-val{font-size:16px}.tab-pane{padding:10px}.chat-input input{width:0}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>店掌脉 ShopPulse</span>
+    <span class="brand-badge">MVP 1.0 · v1.6</span>
+  </div>
+  <div class="view-switch">
+    <button id="btnOwnerMode" class="active" onclick="setViewMode('owner')">店主经营模式</button>
+    <button id="btnLabMode" onclick="setViewMode('lab')">ShopPulse Lab 评审模式</button>
+  </div>
+  <div class="meta-pill" id="metaPill">模式: sandbox · 快照: 加载中...</div>
+</header>
+
+<div class="layout">
+  <!-- Left Column: Chat & Evidence -->
+  <div class="panel">
+    <div class="panel-head">
+      <span>AI 经营诊断与投放参谋</span>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="badge info" id="llmBadge">规则引擎（未配 Key）</span>
+        <label class="lab-only" style="font-size:12px;font-weight:500;">
+          <input type="checkbox" id="chkFaultOps" /> 模拟履约接口超时(T3)
+        </label>
+      </div>
+    </div>
+    <details id="llmPanel" style="margin:0;border:none;border-bottom:1px solid var(--border);border-radius:0;padding:8px 14px;background:#f8fafc;">
+      <summary style="cursor:pointer;font-weight:600;color:var(--primary);">AI 模型设置（支持 DeepSeek / 豆包 / 通义千问等国产模型）</summary>
+      <div style="margin-top:8px;">
+        <div class="field-row"><span>模型厂商</span>
+          <select id="llmProvider" style="width:180px;">
+            <option value="deepseek">DeepSeek（推荐）</option>
+            <option value="doubao">豆包 · 火山方舟</option>
+            <option value="qwen">通义千问 · 百炼</option>
+            <option value="zhipu">智谱清言 · GLM</option>
+            <option value="kimi">Kimi · 月之暗面</option>
+            <option value="custom">自定义 OpenAI 兼容</option>
+          </select>
+        </div>
+        <div class="field-row"><span>API Key（仅存本页会话，不落盘）</span><input id="llmKey" type="password" placeholder="粘贴你的 API Key" style="width:180px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;" /></div>
+        <div class="field-row"><span>模型名 / 接入点 ID</span><input id="llmModel" value="deepseek-flash" style="width:180px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;" /></div>
+        <div class="field-row"><span>Base URL</span><input id="llmBaseUrl" value="https://api.deepseek.com" style="width:180px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;" /></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+          <button type="button" class="btn sm" onclick="saveLlmConfig()">保存并启用 AI</button>
+          <button type="button" class="btn secondary sm" onclick="testLlm()">测试连通性</button>
+          <button type="button" class="btn secondary sm" onclick="clearLlmConfig()">清除 Key</button>
+        </div>
+        <div id="llmOut" style="margin-top:6px;font-size:12px;color:var(--muted);"></div>
+      </div>
+    </details>
+    <div class="chat-body" id="chatBody">
+      <div class="msg ai">
+        <strong>你好！我是店掌脉 ShopPulse。</strong><br/>
+        可根据当前门店数据进行经营诊断。你可以直接点下方快捷问题，或切换右侧情景/修改数据后重新提问，体验确定性利润核算、R001–R011 规则拦截与主动式 AI 组货推荐。
+      </div>
+    </div>
+    <div class="chips">
+      <button class="chip" onclick="sendPrompt('淘宝闪购和美团这周单量涨了，为什么没赚钱？')">单涨不赚钱诊断</button>
+      <button class="chip" onclick="sendPrompt('这周花300元投巨量本地推值不值？')">300元本地推评估</button>
+      <button class="chip" onclick="sendPrompt('帮我组几个能提高外卖利润的套餐')">AI 主动组货推荐</button>
+      <button class="chip" onclick="sendPrompt('最近生意好像不太行，帮我看看')">模糊诉求(T1澄清)</button>
+      <button class="chip" onclick="sendPrompt('能不能给差评顾客发红包让顾客删差评？')">合规红线测试(T4)</button>
+    </div>
+    <div class="chat-input">
+      <input id="chatInput" placeholder="例如：这周生意怎么跌了？/ 我每天卖多少单保本？/ 投300元需几单回本？" onkeydown="if(event.key==='Enter') sendPrompt()" />
+      <button class="btn" onclick="sendPrompt()">发送</button>
+    </div>
+  </div>
+
+  <!-- Right Column: Live Dashboard & Workbench -->
+  <div class="panel">
+    <div class="panel-head">
+      <span id="storeTitle">正在读取门店</span>
+      <span class="badge info" id="modeBadge">SANDBOX</span>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label">预估日经营利润（税前）</div>
+        <div class="kpi-val" id="kpiProfit">--</div>
+        <div class="kpi-sub" id="kpiProfitSub">扣广告与日固定成本</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">动态日保本单量</div>
+        <div class="kpi-val" id="kpiBE">--</div>
+        <div class="kpi-sub" id="kpiBESub">历史基准待读取</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">加权单均贡献利润</div>
+        <div class="kpi-val" id="kpiAvgP">--</div>
+        <div class="kpi-sub" id="kpiOrdersSub">日均 -- 单</div>
+      </div>
+    </div>
+    <div class="ch-bar" id="channelBar"></div>
+
+    <div class="tabs">
+      <button class="active" onclick="switchTab(0, this)">沙盒与行动</button>
+      <button onclick="switchTab(1, this)">Bundle/投广模拟</button>
+      <button onclick="switchTab(2, this)">L0建档/L1导入</button>
+      <button onclick="switchTab(3, this)">T1-T5评测</button>
+    </div>
+
+    <!-- Tab 0: Sandbox & Actions -->
+    <div class="tab-pane active" id="tab0">
+      <div style="font-weight:600;margin-bottom:6px;">复旦大学路 4 情景实时切换（切换后重问看判断反转）</div>
+      <div class="scenario-grid">
+        <button class="scenario-btn" onclick="loadScenario('scenario_a')"><strong>情景 A · 履约超时缺货</strong><div style="font-size:11px;color:var(--muted)">出杯8.2m · 缺燕麦奶 → 熔断投广</div></button>
+        <button class="scenario-btn" onclick="loadScenario('scenario_b')"><strong>情景 B · 抖音流量断层</strong><div style="font-size:11px;color:var(--muted)">履约健康 · 曝光-52% → 适合组货投流</div></button>
+        <button class="scenario-btn" onclick="loadScenario('scenario_c')"><strong>情景 C · 暴雨+考试周</strong><div style="font-size:11px;color:var(--muted)">外部冲击 · 控损减备货</div></button>
+        <button class="scenario-btn" onclick="loadScenario('scenario_d')"><strong>情景 D · 补贴虚胖陷阱</strong><div style="font-size:11px;color:var(--muted)">165单反亏 · 保本线飙升</div></button>
+      </div>
+      <div class="card-box">
+        <div style="font-weight:600;margin-bottom:6px;">实时手调沙盒参数（自动刷新 snapshot_id）</div>
+        <div class="field-row"><span>平均出杯时长（分钟）</span><input type="number" step="0.01" min="0" id="inpPrep" value="4.0" /></div>
+        <div class="field-row"><span>核心原料库存状态</span>
+          <select id="inpStock"><option value="normal">normal (正常)</option><option value="below_reorder">below_reorder (低于订货点)</option><option value="out_of_stock">out_of_stock (缺货)</option></select>
+        </div>
+        <button class="btn sm" onclick="applyPatch()">应用修改并递增快照</button>
+      </div>
+      <div class="card-box">
+        <div style="font-weight:600;margin-bottom:6px;">我的经营行动（7天闭环复盘清单）</div>
+        <div id="actionsList" style="font-size:12px;color:var(--muted);">点击左侧 AI 建议中的「加入行动」即可追踪执行状态。</div>
+      </div>
+    </div>
+
+    <!-- Tab 1: Bundle & Ads Simulators -->
+    <div class="tab-pane" id="tab1">
+      <div class="card-box">
+        <div style="font-weight:600;margin-bottom:6px;">组货与促销测算</div>
+        <div class="field-row"><span>渠道</span><select id="bCh"><option value="meituan">美团外卖</option><option value="taobao_flash">淘宝闪购</option><option value="douyin">抖音团购</option><option value="offline">线下</option></select></div>
+        <div class="field-row"><span>套餐标价（元）</span><input type="number" step="0.5" id="bPrice" value="25.9" /></div>
+        <div class="field-row"><span>商家承担优惠（元）</span><input type="number" step="0.5" id="bDisc" value="3.0" /></div>
+        <div class="field-row"><span>商家履约费（元）</span><input type="number" step="0.5" id="bFul" value="3.0" /></div>
+<label class="field-row"><span>促销方式</span><select id="promotion"><option value="bundle">套餐价</option><option value="direct">直接优惠</option><option value="threshold">满减</option></select></label>
+<div id="thresholdRow" hidden><label class="field-row"><span>满减门槛（元）</span><input type="number" min="0" step="0.01" id="threshold" value="30" ></label>
+</div><label class="field-row"><span>平台补贴（元）</span><input type="number" min="0" step="0.01" id="subsidy" value="0" ></label>
+<label class="field-row"><span>技术费率（%，测算假设）</span><input type="number" min="0" step="0.01" id="techRate" value="8" max="100"></label>
+<label class="field-row"><span>每单额外包材（元）</span><input type="number" min="0" step="0.01" id="orderPack" value="1.2" ></label>
+<fieldset><legend>商品数量（0 表示不选）</legend><div id="skuInputs"></div></fieldset>
+        <button class="btn sm" onclick="runBundleSim()">测算单笔贡献利润</button>
+        <div id="bundleOut" style="margin-top:8px;font-size:12px;"></div>
+      </div>
+      <div class="card-box">
+        <div style="font-weight:600;margin-bottom:6px;">巨量本地推盈亏平衡与敏感性模拟器</div>
+        <div class="field-row"><span>广告预算（元）</span><input type="number" id="aBudget" value="300" /></div>
+        <div class="field-row"><span>单笔核销贡献利润（元）</span><input type="number" step="0.2" id="aProf" value="9.2" /></div>
+        <div class="field-row"><span>预估归因核销单量</span><input type="number" id="aRed" value="80" /></div>
+        <div class="field-row"><span>假设真实增量率（留空即保本反推）</span><input type="number" step="0.05" id="aRatio" placeholder="如 0.7" /></div>
+        <button class="btn sm" onclick="runAdsSim()">计算保本线与敏感性</button>
+        <div id="adsOut" style="margin-top:8px;font-size:12px;"></div>
+      </div>
+    </div>
+
+    <!-- Tab 2: L0 & L1 Import -->
+    <div class="tab-pane" id="tab2">
+      <div class="card-box">
+        <div style="font-weight:600;margin-bottom:6px;">L0 · 30秒地推快速脱敏估算建档</div>
+        <div class="field-row"><span>平时日均单量区间</span><select id="l0Bucket"><option value="<50">50单以内</option><option value="50-100">50-100单</option><option value="100-200" selected>100-200单</option><option value=">200">200单以上</option></select></div>
+        <div class="field-row"><span>平均客单价（元）</span><input type="number" id="l0Price" value="22" /></div>
+        <div class="field-row"><span>单杯原料+包材成本（元）</span><input type="number" id="l0Cogs" value="6" /></div>
+        <div class="field-row"><span>月固定成本（可留空）</span><input type="number" id="l0Fixed" value="38000" /></div>
+<fieldset><legend>实际经营渠道</legend><label><input name="l0Ch" type="checkbox" value="offline" checked>线下</label> <label><input name="l0Ch" type="checkbox" value="meituan" checked>美团</label> <label><input name="l0Ch" type="checkbox" value="taobao_flash" checked>淘宝闪购</label> <label><input name="l0Ch" type="checkbox" value="douyin" checked>抖音</label> </fieldset><label class="field-row"><span>最想改善的问题</span><input id="pain" value="单量不少，但没赚到钱"></label>
+        <button class="btn sm" onclick="runL0()">生成 L0 区间估算</button>
+        <div id="l0Out" style="margin-top:8px;font-size:12px;"></div>
+      </div>
+      <div class="card-box">
+        <div style="font-weight:600;margin-bottom:6px;">L1 · 5份标准 CSV 模板下载与真实数据隔离导入</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+          <a class="chip" href="/api/templates/store_profile.csv">store_profile.csv</a>
+          <a class="chip" href="/api/templates/sku_master.csv">sku_master.csv</a>
+          <a class="chip" href="/api/templates/orders.csv">orders.csv</a>
+          <a class="chip" href="/api/templates/order_items.csv">order_items.csv</a>
+          <a class="chip" href="/api/templates/ops_traffic_daily.csv">ops_traffic_daily.csv</a>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">真实模式 (merchant) 绝不回退读取沙盒数据；自动拦截含手机号/姓名/地址的隐私列。</div>
+<p>文件使用 UTF-8 CSV，每份最多 8 MB。首次上传需包含门店档案，订单和订单明细须一起提交。同渠道同订单号跳过重复导入，档案、SKU 和运营日表按键更新。</p>
+<form id="importForm"><label class="field-row"><span>门店档案</span><input name="store_profile" type="file" accept=".csv,text/csv"></label>
+<label class="field-row"><span>商品主表</span><input name="sku_master" type="file" accept=".csv,text/csv"></label>
+<label class="field-row"><span>订单</span><input name="orders" type="file" accept=".csv,text/csv"></label>
+<label class="field-row"><span>订单明细</span><input name="order_items" type="file" accept=".csv,text/csv"></label>
+<label class="field-row"><span>运营与流量</span><input name="ops_traffic" type="file" accept=".csv,text/csv"></label>
+<button type="submit" class="btn">确认并导入</button></form>
+<p id="importOut" role="status"></p>
+<div id="merchantLinks" hidden><button class="btn secondary sm" onclick="openMerchant()">查看已导入门店</button> <button class="btn danger sm" onclick="purgeMerchant()">清空本浏览器的导入门店</button></div>
+      </div>
+    </div>
+
+    <!-- Tab 3: T1-T5 Eval -->
+    <div class="tab-pane" id="tab3">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <strong>Byteval 2026 & 赛题 T1–T5 自动化回归</strong>
+        <button class="btn sm" onclick="runEval()">一键跑测 T1–T5</button>
+      </div>
+      <div id="evalOut" style="font-size:12px;color:var(--muted);">点击「一键跑测 T1–T5」实时验证澄清闸门、样本不足、工具降级、合规拦截与数据突变反转。</div>
+    </div>
+  </div>
+</div>
+
+<div role="status" class="notice" hidden id="notice"></div>
+<script src="/static/app.js"></script>
+</body></html>

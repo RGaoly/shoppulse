@@ -1,0 +1,6 @@
+external_order_id,channel,sku_id,qty,unit_price_yuan,unit_bom_cost_yuan_at_order,unit_packaging_cost_yuan_at_order
+OFF-1001,offline,C003,1,22.00,4.50,1.20
+MT-2001,meituan,C001,1,14.00,2.50,1.00
+MT-2001,meituan,B001,1,14.00,3.50,0.80
+TB-3001,taobao_flash,C003,1,22.00,4.50,1.20
+DY-4001,douyin,T001,1,18.00,4.20,1.10

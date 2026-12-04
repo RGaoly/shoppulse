@@ -1,0 +1,5 @@
+biz_date,channel,impressions,visits,vouchers_sold,vouchers_redeemed,daily_ad_spend_yuan,bad_reviews_count,bad_review_sample_size,stock_status,waste_rate,campus_calendar,weather,pedestrian_index
+2026-11-29,offline,,,,,0,0,40,normal,0.021,normal,sunny,86
+2026-11-29,meituan,4800,384,,,0,1,35,normal,0.021,normal,sunny,86
+2026-11-29,taobao_flash,3200,288,,,0,1,28,normal,0.021,normal,sunny,86
+2026-11-29,douyin,12500,920,48,32,0,0,22,normal,0.021,normal,sunny,86

@@ -1,0 +1,401 @@
+const $ = id => document.getElementById(id);
+const channels = {offline:'线下', meituan:'美团外卖', taobao_flash:'淘宝闪购', douyin:'抖音核销'};
+const sandbox = {store_id:'sandbox_store', data_mode:'sandbox', start_date:'2026-11-23', end_date:'2026-11-29'};
+let current = sandbox;
+let merchant = JSON.parse(localStorage.getItem('shoppulse_import') || 'null');
+let busy = false;
+let snapshot = '';
+let chatHistory = [];
+const llmPresets = {
+  deepseek: { model: 'deepseek-flash', base_url: 'https://api.deepseek.com' },
+  doubao: { model: 'doubao-1-5-pro-32k-250115', base_url: 'https://ark.cn-beijing.volces.com/api/v3' },
+  qwen: { model: 'qwen-plus', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  zhipu: { model: 'glm-4-plus', base_url: 'https://open.bigmodel.cn/api/paas/v4' },
+  kimi: { model: 'moonshot-v1-8k', base_url: 'https://api.moonshot.cn/v1' },
+  custom: { model: '', base_url: '' },
+};
+let llmConfig = JSON.parse(sessionStorage.getItem('shoppulse_llm') || 'null');
+let serverLlm = { configured: false, provider: null, model: null };
+const llmErrorSourceLabels = {
+  upstream_llm: '上游模型接口错误',
+  proxy_or_network: '网络或代理异常',
+  app_validation: '本地配置校验失败',
+  app_internal: '应用内部错误',
+};
+function updateLlmBadge() {
+  const b = $('llmBadge');
+  if (!b) return;
+  if (llmConfig && llmConfig.api_key) {
+    b.textContent = 'AI · ' + (llmConfig.model || llmConfig.provider);
+    b.className = 'badge ok';
+  } else if (serverLlm.configured) {
+    b.textContent = 'AI · ' + ((llmConfig && llmConfig.model) || serverLlm.model || serverLlm.provider) + '（.env）';
+    b.className = 'badge ok';
+  } else {
+    b.textContent = '规则引擎（降级模式）';
+    b.className = 'badge info';
+  }
+}
+async function syncLlmStatus() {
+  try {
+    const d = await api('/api/llm/providers');
+    serverLlm = {
+      configured: Boolean(d.server_configured),
+      provider: d.server_provider || null,
+      model: d.server_model || null,
+    };
+    if (!llmConfig && serverLlm.configured) {
+      if (serverLlm.provider && llmPresets[serverLlm.provider]) {
+        $('llmProvider').value = serverLlm.provider;
+        $('llmBaseUrl').value = llmPresets[serverLlm.provider].base_url;
+      }
+      if (serverLlm.model) $('llmModel').value = serverLlm.model;
+      $('llmOut').textContent = '已检测到本地 .env 模型配置（' + (serverLlm.model || serverLlm.provider) + '），可直接对话或点击“测试连通性”。';
+    }
+    updateLlmBadge();
+  } catch (_) {}
+}
+function readLlmForm() {
+  return {
+    provider: $('llmProvider').value,
+    api_key: $('llmKey').value.trim(),
+    model: $('llmModel').value.trim(),
+    base_url: $('llmBaseUrl').value.trim(),
+  };
+}
+function saveLlmConfig() {
+  const cfg = readLlmForm();
+  if (!cfg.api_key && !serverLlm.configured) {
+    $('llmOut').textContent = '请先粘贴 API Key，或在本地 .env 中配置 DEEPSEEK_API_KEY 后重启服务。';
+    return;
+  }
+  if (!cfg.model || !cfg.base_url) { $('llmOut').textContent = '请填写模型名和 Base URL。'; return; }
+  llmConfig = cfg;
+  sessionStorage.setItem('shoppulse_llm', JSON.stringify(cfg));
+  updateLlmBadge();
+  $('llmOut').textContent = cfg.api_key
+    ? '已切换到 AI 模式：' + cfg.provider + ' / ' + cfg.model + '（Key 仅保存在当前标签页会话中）。'
+    : '已保存模型覆盖配置：' + cfg.provider + ' / ' + cfg.model + '（复用本地 .env 中的 API Key）。';
+}
+function clearLlmConfig() {
+  llmConfig = null;
+  sessionStorage.removeItem('shoppulse_llm');
+  $('llmKey').value = '';
+  updateLlmBadge();
+  $('llmOut').textContent = serverLlm.configured
+    ? '已清除页面临时 Key，当前继续使用本地 .env 配置（' + (serverLlm.model || serverLlm.provider) + '）。'
+    : '已清除 API Key，恢复确定性规则降级模式。';
+}
+function testLlm() {
+  return perform(async () => {
+    const cfg = readLlmForm();
+    const payload = (cfg.api_key || cfg.model || cfg.base_url) ? cfg : null;
+    const d = await post('/api/llm/test', payload);
+    if (d.ok) {
+      const reqInfo = d.request_id ? '，请求 ID: ' + d.request_id : '';
+      $('llmOut').textContent = '连通成功：' + d.model + '（HTTP ' + (d.http_status || 200) + '，耗时 ' + d.latency_ms + ' ms' + reqInfo + '）';
+      if (cfg.api_key || serverLlm.configured) {
+        llmConfig = cfg;
+        sessionStorage.setItem('shoppulse_llm', JSON.stringify(cfg));
+        updateLlmBadge();
+      }
+    } else {
+      const srcLabel = llmErrorSourceLabels[d.error_source] || '连接失败';
+      const reqInfo = d.request_id ? ' [request_id=' + d.request_id + ']' : '';
+      $('llmOut').textContent = srcLabel + '：' + (d.error || '请检查 Key、模型名与网络') + reqInfo;
+    }
+  }, 'llmOut', '正在测试模型连通性…');
+}
+const money = fen => fen == null ? '暂缺' : '¥' + (fen / 100).toFixed(2);
+const percent = n => n == null ? '不可计算' : (n * 100).toFixed(2) + '%';
+function node(tag, value, cls) {
+  const el = document.createElement(tag);
+  if (value != null) el.textContent = value;
+  if (cls) el.className = cls;
+  return el;
+}
+function setViewMode(mode) {
+  document.body.classList.toggle('lab-mode', mode === 'lab');
+  $('btnOwnerMode').classList.toggle('active', mode === 'owner');
+  $('btnLabMode').classList.toggle('active', mode === 'lab');
+}
+function switchTab(idx, el) {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b === el));
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab' + idx));
+}
+function number(id, min=0, max=1e9, optional=false, integer=false) {
+  const el = $(id);
+  if (optional && !el.value && !el.validity.badInput) return null;
+  const n = el.valueAsNumber;
+  if (!Number.isFinite(n) || n < min || n > max || (integer && !Number.isInteger(n))) {
+    el.focus();
+    throw Error((el.closest('.field-row')?.querySelector('span')?.textContent || '数量') + '输入无效，请检查取值范围。');
+  }
+  return n;
+}
+async function api(path, options) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const r = await fetch(path, {...options,signal:controller.signal,cache:'no-store'});
+    let d;
+    try { d = await r.json(); } catch {
+      if (r.status === 502 || r.status === 503 || r.status === 504) {
+        throw Error('代理/网关异常（HTTP ' + r.status + '）：请求未到达本地后端，请确认 ./start.sh 已运行且直接访问 localhost。');
+      }
+      throw Error('服务返回非 JSON 响应（HTTP ' + r.status + '）');
+    }
+    if (!r.ok) throw Error(d.detail?.message || d.detail || '请求失败（HTTP ' + r.status + '）');
+    return d;
+  } catch(e) {
+    if (e.name === 'AbortError') throw Error('请求超时，请刷新核对最近快照后重试。');
+    if (e instanceof TypeError) throw Error('无法连接服务，请检查网络后重试。');
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+const post = (url,data,method='POST') => api(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+async function perform(task, output, message='正在处理…') {
+  if (busy) return;
+  busy = true;
+  const notice = $('notice');
+  notice.hidden = false;
+  notice.textContent = message;
+  if (output) $(output).textContent = message;
+  const controls = [...document.querySelectorAll('button:not(:disabled), select:not(:disabled)')];
+  controls.forEach(b => b.disabled = true);
+  try {
+    await task();
+    notice.hidden = true;
+  } catch(e) {
+    notice.textContent = e.message + ' 可重新执行该操作。';
+    if (output) $(output).textContent = e.message;
+  } finally {
+    controls.forEach(b => b.disabled = false);
+    busy = false;
+  }
+}
+async function dashboard(target=current) {
+  const d = await api('/api/store/dashboard?' + new URLSearchParams(target));
+  if (current.store_id !== target.store_id || (snapshot && snapshot !== d.store.snapshot_id)) {
+    $('chatBody').replaceChildren();
+    $('bundleOut').replaceChildren();
+    $('adsOut').replaceChildren();
+    chatHistory = [];
+  }
+  if (current.data_mode !== target.data_mode) {
+    for (const id of ['aBudget','aProf','aRed','aRatio','bPrice','bDisc','bFul','subsidy','orderPack','techRate']) {
+      $(id).value = target.data_mode === 'merchant' ? '' : $(id).defaultValue;
+    }
+  }
+  current = target;
+  snapshot = d.store.snapshot_id;
+  const s = d.sales.data;
+  $('storeTitle').textContent = d.store.store_name;
+  $('modeBadge').textContent = target.data_mode.toUpperCase();
+  $('metaPill').textContent = target.data_mode + ' · ' + snapshot + ' · ' + target.start_date + ' 至 ' + target.end_date;
+  $('kpiProfit').textContent = money(s.daily_operating_profit_fen);
+  $('kpiProfit').style.color = s.daily_operating_profit_fen == null ? 'var(--muted)' : s.daily_operating_profit_fen < 0 ? 'var(--danger)' : 'var(--ok)';
+  $('kpiProfitSub').textContent = s.missing_channels.length ? '渠道未齐（PARTIAL_CHANNELS_ONLY）' : '扣广告与日固定成本';
+  $('kpiBE').textContent = s.dynamic_break_even_orders == null ? '暂缺' : s.dynamic_break_even_orders + ' 单';
+  $('kpiBESub').textContent = '历史基准 ' + (s.baseline_break_even_orders ?? '暂缺');
+  $('kpiAvgP').textContent = money(s.avg_contribution_profit_fen);
+  $('kpiOrdersSub').textContent = '日均 ' + s.daily_avg_orders + ' 单';
+  $('channelBar').replaceChildren(...Object.entries(channels).map(([key,label]) => {
+    const c=s.by_channel[key], box=node('div',null,'ch-item');
+    box.append(node('div',label),node('strong',c ? money(c.avg_contribution_profit_fen)+'/单' : '未接入'),node('div',c ? c.orders+' 单/期' : '—'));
+    return box;
+  }));
+  const ops=d.ops.data?.ops_inventory;
+  $('inpPrep').value=ops?.avg_prep_minutes ?? '';
+  $('inpStock').value=ops?.stock_status ?? '';
+  $('inpPrep').closest('.card-box').hidden=target.data_mode!=='sandbox';
+  document.querySelectorAll('.scenario-btn').forEach((b,i) => b.classList.toggle('active',
+    target.data_mode==='sandbox' && d.store.store_name.includes('情景'+'ABCD'[i])));
+  $('skuInputs').replaceChildren(...d.skus.map(sku => {
+    const row=node('label',null,'field-row'), count=node('input');
+    count.type='number'; count.min='0'; count.max='100000'; count.step='1';
+    count.value=['C001','B001'].includes(sku.sku_id) && sku.availability_status!=='unavailable' ? '1':'0';
+    count.dataset.sku=sku.sku_id;
+    count.disabled=sku.availability_status==='unavailable';
+    row.append(node('span',sku.sku_name+(count.disabled?'（不可售）':'')),count);
+    return row;
+  }));
+  renderActions(d.actions);
+}
+function renderActions(list) {
+  const box=$('actionsList');
+  box.replaceChildren();
+  if (!list.length) box.textContent='暂无行动项。可从诊断建议中加入行动。';
+  for (const a of list) {
+    const row=node('div',null,'card-box'), select=node('select');
+    for(const [k,v] of Object.entries({todo:'待办',in_progress:'执行中',done:'已完成'})) select.add(new Option(v,k));
+    select.value=a.status;
+    select.onchange=() => perform(async () => {
+      try { await post('/api/actions/'+encodeURIComponent(a.action_id),{status:select.value},'PATCH'); a.status=select.value; }
+      catch(e){select.value=a.status;throw e;}
+    });
+    row.append(node('strong',a.title),node('div','观察指标 · '+a.watch_metric),select);
+    box.append(row);
+  }
+}
+function loadScenario(sc) {
+  return perform(async () => {
+    try {
+      await api('/api/sandbox/load/'+sc,{method:'POST'});
+      await dashboard(sandbox);
+    } catch(e) { throw Error(e.message+' 当前显示上次成功读取的快照。'); }
+  },null,'正在切换情景…');
+}
+function applyPatch() {
+  return perform(async () => {
+    await post('/api/sandbox/patch',{store_id:current.store_id,avg_prep_minutes:number('inpPrep'),stock_status:$('inpStock').value});
+    await dashboard();
+  });
+}
+function ruleLine(r) { return node('div',r.rule_id+' '+r.status+' · '+r.message); }
+function sendPrompt(text) {
+  const msg=text || $('chatInput').value.trim();
+  if (!msg || busy) return;
+  return perform(async () => {
+    const fault=$('chkFaultOps').checked?['get_channel_and_ops_breakdown']:[];
+    const payload={...current,message:msg,fault_tools:fault,history:chatHistory.slice(-6)};
+    if (llmConfig && (llmConfig.api_key || serverLlm.configured)) payload.llm_config = llmConfig;
+    const d=await post('/api/chat',payload);
+    $('chatInput').value='';
+    chatHistory.push({role:'user',content:msg},{role:'assistant',content:d.summary});
+    const box=node('div',null,'msg ai');
+    const metaTag = d.llm_meta?.used ? (' · AI ' + d.llm_meta.model + ' (' + d.llm_meta.latency_ms + 'ms)') : (d.llm_meta?.fallback_reason ? ' · AI 降级为规则引擎' : '');
+    box.append(node('strong',d.decision.toUpperCase()+' · '+d.intent),node('div','快照 '+d.snapshot_id+metaTag),node('p',d.summary.replace(/\*\*/g,'')));
+    for(const prompt of d.clarification_options || []) {
+      const b=node('button',prompt,'chip'); b.onclick=() => sendPrompt(prompt); box.append(b);
+    }
+    for(const r of d.rule_hits || []) box.append(ruleLine(r));
+    for(const b of d.recommended_bundles || []) box.append(node('p',b.name+' · 标价 ¥'+b.proposed_price_yuan+' · 优惠 ¥'+b.merchant_discount_yuan+' · 每笔贡献 ¥'+b.contribution_profit_yuan));
+    for(const a of d.actions || []) {
+      const row=node('div',null,'field-row action'),btn=node('button','加入行动','btn secondary sm');
+      btn.onclick=() => perform(async () => {
+        await post('/api/actions',{store_id:current.store_id,title:a.title,watch_metric:a.watch_metric});
+        btn.textContent='已加入'; btn.onclick=null;
+        await dashboard();
+      });
+      row.append(node('span',a.title),btn); box.append(row);
+    }
+    const trace=node('details',null,'lab-only');
+    trace.append(node('summary','工具执行记录与决策依据'),node('pre',JSON.stringify(d.tool_trace,null,2)));
+    box.append(trace);
+    $('chatBody').append(node('div',msg,'msg user'),box);
+    $('chatBody').scrollTop=$('chatBody').scrollHeight;
+  },null,'正在诊断…');
+}
+function guardText(g) {
+  return [g.final_status,...g.rule_hits.map(r => r.rule_id+' '+r.message)].join(' · ');
+}
+function runBundleSim() {
+  return perform(async () => {
+    const items=[...$('skuInputs').querySelectorAll('input')].filter(el=>!el.disabled).map(el=>{
+      const qty=el.valueAsNumber;
+      if(!Number.isSafeInteger(qty)||qty<0||qty>100000) throw Error('商品数量须为 0 到 100000 的整数。');
+      return {sku_id:el.dataset.sku,qty};
+    }).filter(it=>it.qty);
+    if(!items.length) throw Error('请至少选择一件商品。');
+    const promotion=$('promotion').value;
+    const req={...current,items,promotion,channel:$('bCh').value,proposed_price_yuan:number('bPrice'),
+      merchant_discount_yuan:number('bDisc'),platform_subsidy_yuan:number('subsidy'),platform_tech_fee_rate:number('techRate',0,100)/100,
+      merchant_fulfillment_fee_yuan:number('bFul'),order_packaging_yuan:number('orderPack'),threshold_yuan:promotion==='threshold'?number('threshold'):0};
+    const discApplied = promotion !== 'threshold' || req.proposed_price_yuan >= req.threshold_yuan;
+    if (discApplied && req.merchant_discount_yuan > req.proposed_price_yuan) throw Error('商家承担优惠不能超过标价。');
+    const d=await post('/api/simulate/bundle',req), s=d.simulation.data;
+    $('bundleOut').replaceChildren(node('strong',guardText(d.guardrail)),node('div','实收 '+money(s.net_revenue_fen)+' · 原料 '+money(s.bom_cost_fen)+' · 单品包材 '+money(s.item_packaging_fen)+' · 整单包材 '+money(s.order_packaging_fen)),
+      node('div','技术费 '+money(s.tech_fee_fen)+' · 履约 '+money(s.fulfillment_fee_fen)),node('strong','每笔贡献利润 '+money(s.contribution_profit_pre_ad_fen)+' · 贡献率 '+percent(s.margin_rate)));
+  },'bundleOut');
+}
+function runAdsSim() {
+  return perform(async () => {
+    const ratio=number('aRatio',0,1,true), req={...current,sub_intent:ratio===null?'breakeven_calc':'scenario_sim',budget_yuan:number('aBudget'),
+      avg_contribution_profit_yuan:number('aProf',-1e9),estimated_attributed_redemptions:number('aRed',0,1e8,false,true),incremental_ratio:ratio};
+    const d=await post('/api/simulate/ads',req), s=d.simulation.data, box=$('adsOut');
+    box.replaceChildren(node('strong','基准方案 '+guardText(d.guardrail)),node('div',s.breakeven_incremental_redemptions==null?s.note:'至少需 '+s.breakeven_incremental_redemptions+' 笔新增核销单回本'),
+      node('div','理论保本增量率 '+percent(s.theoretical_breakeven_incremental_ratio)+' · 整数单占比 '+percent(s.integer_breakeven_order_ratio)));
+    if(s.sensitivity) for(const [k,label] of Object.entries({pessimistic:'悲观',base:'基准',optimistic:'乐观'})) {
+      const profit=s.sensitivity[k+'_net_profit_fen'];
+      box.append(node('div',label+' · 增量率 '+percent(s.sensitivity[k+'_ratio'])+' · 净增贡献 '+money(profit)+(profit<=0?' · R010 BLOCK':'')));
+    }
+  },'adsOut');
+}
+function runL0() {
+  return perform(async () => {
+    const fixed=number('l0Fixed',0,1e9,true);
+    const d=await post('/api/estimate/l0',{daily_orders_bucket:$('l0Bucket').value,avg_price_yuan:number('l0Price',0.01),avg_cogs_yuan:number('l0Cogs'),monthly_fixed_cost_yuan:fixed,
+      channels:[...document.querySelectorAll('[name=l0Ch]:checked')].map(el=>el.value),pain_point:$('pain').value});
+    const range=r=>r.map(v=>'¥'+v.toFixed(2)).join(' 至 ');
+    const br=d.conditional_break_even_range_orders;
+    const beText=fixed==null?'缺固定成本':(br&&br[0]!=null&&br[1]!=null?br[0]+' 至 '+br[1]+' 单/天（中值 '+d.conditional_break_even_orders+' 单/天）':(d.conditional_break_even_orders==null?'单均贡献非正，无法回本':d.conditional_break_even_orders+' 单/天（下界亏损无法回本）'));
+    $('l0Out').replaceChildren(node('strong','L0 加权单均贡献区间 '+range(d.weighted_profit_range_yuan)),node('p','估算中值 ¥'+d.weighted_avg_profit_est_yuan+' · 有条件保本线 '+beText),
+      ...Object.entries(d.channel_profit_range_yuan).map(([k,r])=>node('div',channels[k]+' '+range(r))),node('p',d.assumptions));
+  },'l0Out');
+}
+function openMerchant() { if(merchant) return perform(()=>dashboard(merchant)); }
+$('importForm').onsubmit = event => {
+  event.preventDefault();
+  const form=event.currentTarget, body=new FormData(), names=[];
+  if(merchant) body.append('store_id',merchant.store_id);
+  for(const input of form.querySelectorAll('input')) if(input.files.length) {
+    body.append(input.name,input.files[0]); names.push(input.files[0].name);
+  }
+  if(!names.length){$('importOut').textContent='请先选择 CSV 文件。';return;}
+  if(!confirm('导入到本浏览器的独立门店（merchant）？\n'+names.join('\n'))) return;
+  perform(async () => {
+    const d=await api('/api/import/csv',{method:'POST',body});
+    merchant={store_id:d.store_id,data_mode:'merchant',start_date:d.start_date || new Date().toISOString().slice(0,10),end_date:d.end_date || new Date().toISOString().slice(0,10)};
+    localStorage.setItem('shoppulse_import',JSON.stringify(merchant));
+    $('merchantLinks').hidden=false;
+    const o=d.orders;
+    $('importOut').textContent='已提交 · '+d.snapshot_id+'。'+[d.store_profile?'门店档案 1 份':'',d.sku_master?'商品新增 '+d.sku_master.inserted_skus+'，更新 '+d.sku_master.updated_skus:'',o?'新增订单 '+o.imported_orders+'，重复 '+o.deduped_orders+'，新增明细 '+o.imported_items+'，重复明细 '+o.deduped_items+'，按现行成本估算 '+o.estimated_cost_items:'',d.ops_traffic?'运营新增 '+d.ops_traffic.inserted_ops_rows+'，更新 '+d.ops_traffic.updated_ops_rows:''].filter(Boolean).join('；');
+    form.reset();
+    try { await dashboard(merchant); } catch(e) { $('importOut').append('。看板刷新失败，请点击“查看已导入门店”重试。'); }
+  },'importOut','正在校验并导入…');
+};
+function purgeMerchant() {
+  if(!merchant || !confirm('确认永久清空本浏览器导入门店的档案、订单和行动？'))return;
+  return perform(async()=>{
+    await api('/api/merchant/'+encodeURIComponent(merchant.store_id),{method:'DELETE'});
+    localStorage.removeItem('shoppulse_import'); merchant=null;
+    $('merchantLinks').hidden=true; $('importOut').textContent='已清空导入门店。';
+    await dashboard(sandbox);
+  });
+}
+function runEval() {
+  return perform(async()=>{
+    const d=await api('/api/eval/run');
+    $('evalOut').replaceChildren(node('strong','通过 '+d.passed_count+' / '+d.total),...d.cases.map(c=>node('div',c.id+' '+(c.passed?'PASS':'FAIL')+' · '+c.name+' · '+c.summary,'card-box')));
+  },'evalOut');
+}
+const channelFeeDefaults = {
+  offline: { techRate: '0', bFul: '0', orderPack: '0' },
+  meituan: { techRate: '8', bFul: '3.0', orderPack: '1.2' },
+  taobao_flash: { techRate: '8', bFul: '3.0', orderPack: '1.2' },
+  douyin: { techRate: '6', bFul: '0', orderPack: '0' },
+};
+$('bCh').onchange = () => {
+  const def = channelFeeDefaults[$('bCh').value];
+  if (def && current.data_mode === 'sandbox') {
+    $('techRate').value = def.techRate;
+    $('bFul').value = def.bFul;
+    $('orderPack').value = def.orderPack;
+  }
+};
+$('llmProvider').onchange = () => {
+  const p = llmPresets[$('llmProvider').value];
+  if (p) { $('llmModel').value = p.model; $('llmBaseUrl').value = p.base_url; }
+};
+if (llmConfig) {
+  $('llmProvider').value = llmConfig.provider || 'deepseek';
+  $('llmKey').value = llmConfig.api_key || '';
+  $('llmModel').value = llmConfig.model || '';
+  $('llmBaseUrl').value = llmConfig.base_url || '';
+}
+updateLlmBadge();
+syncLlmStatus();
+$('promotion').onchange=() => $('thresholdRow').hidden=$('promotion').value!=='threshold';
+$('merchantLinks').hidden=!merchant;
+perform(()=>dashboard());

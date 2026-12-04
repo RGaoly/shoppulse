@@ -1,0 +1,110 @@
+{
+  "version": "1.6",
+  "error_codes": [
+    "INVALID_PARAMETER",
+    "DATA_MISSING",
+    "INSUFFICIENT_HISTORY",
+    "DATA_SOURCE_TIMEOUT",
+    "SKU_MAPPING_CONFLICT",
+    "SNAPSHOT_EXPIRED",
+    "ACCESS_DENIED",
+    "CALCULATION_ERROR"
+  ],
+  "shared_context_params": {
+    "store_id": { "type": "string", "required": true },
+    "snapshot_id": { "type": "string", "required": true },
+    "data_mode": { "type": "string", "enum": ["sandbox", "estimate", "merchant"], "required": true }
+  },
+  "tools": [
+    {
+      "name": "get_store_sales_overview",
+      "description": "Compute unit economics, channel contribution profit, dynamic break-even orders, and period comparison.",
+      "parameters": {
+        "type": "object",
+        "required": ["store_id", "snapshot_id", "data_mode", "start_date", "end_date"],
+        "properties": {
+          "store_id": { "type": "string" },
+          "snapshot_id": { "type": "string" },
+          "data_mode": { "type": "string", "enum": ["sandbox", "estimate", "merchant"] },
+          "start_date": { "type": "string", "format": "date" },
+          "end_date": { "type": "string", "format": "date" },
+          "compare_to": { "type": "string", "enum": ["previous_period", "last_week_same_days"], "default": "previous_period" },
+          "channel": { "type": "string", "enum": ["all", "offline", "meituan", "taobao_flash", "douyin"], "default": "all" }
+        }
+      }
+    },
+    {
+      "name": "get_channel_and_ops_breakdown",
+      "description": "Drill down into channel funnels (with net/negative/positive delta shares), menu engineering matrix, fulfillment SLA, and inventory.",
+      "parameters": {
+        "type": "object",
+        "required": ["store_id", "snapshot_id", "data_mode", "start_date", "end_date", "dimension"],
+        "properties": {
+          "store_id": { "type": "string" },
+          "snapshot_id": { "type": "string" },
+          "data_mode": { "type": "string", "enum": ["sandbox", "estimate", "merchant"] },
+          "start_date": { "type": "string", "format": "date" },
+          "end_date": { "type": "string", "format": "date" },
+          "dimension": { "type": "string", "enum": ["channel_funnel", "sku_matrix", "ops_inventory", "all"] }
+        }
+      }
+    },
+    {
+      "name": "get_douyin_local_funnel",
+      "description": "Fetch 5-stage Douyin local life funnel (impressions -> clicks -> sold -> redeemed -> contribution profit) and creator ROI check.",
+      "parameters": {
+        "type": "object",
+        "required": ["store_id", "snapshot_id", "data_mode", "start_date", "end_date"],
+        "properties": {
+          "store_id": { "type": "string" },
+          "snapshot_id": { "type": "string" },
+          "data_mode": { "type": "string", "enum": ["sandbox", "estimate", "merchant"] },
+          "start_date": { "type": "string", "format": "date" },
+          "end_date": { "type": "string", "format": "date" },
+          "sku_id": { "type": "string", "default": "all" }
+        }
+      }
+    },
+    {
+      "name": "get_campus_and_market_context",
+      "description": "Fetch Fudan/Daxue Rd external context (campus calendar, weather, pedestrian index, competitor notes).",
+      "parameters": {
+        "type": "object",
+        "required": ["store_id", "snapshot_id", "data_mode", "start_date", "end_date"],
+        "properties": {
+          "store_id": { "type": "string" },
+          "snapshot_id": { "type": "string" },
+          "data_mode": { "type": "string", "enum": ["sandbox", "estimate", "merchant"] },
+          "start_date": { "type": "string", "format": "date" },
+          "end_date": { "type": "string", "format": "date" }
+        }
+      }
+    },
+    {
+      "name": "simulate_pricing_and_ads_plan",
+      "description": "Deterministic simulator for bundle profit, promo pricing (direct cut / threshold discount / fixed combo), and local ads breakeven & sensitivity.",
+      "parameters": {
+        "type": "object",
+        "required": ["store_id", "snapshot_id", "data_mode", "mode", "channel"],
+        "properties": {
+          "store_id": { "type": "string" },
+          "snapshot_id": { "type": "string" },
+          "data_mode": { "type": "string", "enum": ["sandbox", "estimate", "merchant"] },
+          "mode": { "type": "string", "enum": ["bundle_calc", "promo_sim", "ads_breakeven"] },
+          "sub_intent": { "type": "string", "enum": ["breakeven_calc", "scenario_sim", "go_no_go"], "default": "breakeven_calc" },
+          "channel": { "type": "string", "enum": ["offline", "meituan", "taobao_flash", "douyin"] },
+          "items": { "type": "array", "items": { "type": "object" } },
+          "proposed_price_fen": { "type": "integer" },
+          "merchant_discount_fen": { "type": "integer", "default": 0 },
+          "platform_subsidy_fen": { "type": "integer", "default": 0 },
+          "platform_tech_fee_rate": { "type": "number", "default": 0.08 },
+          "merchant_fulfillment_fee_fen": { "type": "integer", "default": 0 },
+          "order_packaging_fen": { "type": "integer", "default": 120 },
+          "budget_fen": { "type": "integer" },
+          "estimated_attributed_redemptions": { "type": "integer" },
+          "incremental_ratio": { "type": ["number", "null"], "default": null }
+        }
+      }
+    }
+  ]
+}

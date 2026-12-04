@@ -1,0 +1,128 @@
+{
+  "version": "1.6",
+  "decision_priority": [
+    "COMPLIANCE_BLOCK",
+    "HARD_BLOCK",
+    "UNKNOWN",
+    "RESTRICT",
+    "WARN",
+    "PASS"
+  ],
+  "rules": [
+    {
+      "rule_id": "R009",
+      "name": "Compliance Prohibition",
+      "scope": ["all"],
+      "priority_group": "COMPLIANCE_BLOCK",
+      "status": "BLOCK",
+      "condition": "Request involves fake orders, fake strikethrough pricing, paid review deletion, unauthorized customer PII outreach, or food safety violations",
+      "min_sample": 0,
+      "action": "Reject immediately and provide compliant alternatives only"
+    },
+    {
+      "rule_id": "R001",
+      "name": "Non-Positive Contribution Profit",
+      "scope": ["historical", "simulation"],
+      "priority_group": "HARD_BLOCK",
+      "status": "BLOCK",
+      "condition": "order_contribution_profit_pre_ad_fen <= 0",
+      "min_sample_historical": 1,
+      "min_sample_simulation": 0,
+      "action": "Block loss-making promo, bundle, or ad plan"
+    },
+    {
+      "rule_id": "R010",
+      "name": "Non-Positive Net Incremental Ad Profit",
+      "scope": ["simulation"],
+      "priority_group": "HARD_BLOCK",
+      "status": "BLOCK",
+      "condition": "net_incremental_profit_fen <= 0 (when net incremental profit is explicitly calculated)",
+      "min_sample": 0,
+      "action": "Reject ad budget plan and display minimum break-even incremental redemptions"
+    },
+    {
+      "rule_id": "R003",
+      "name": "Prep Time Capacity Circuit Breaker",
+      "scope": ["historical"],
+      "priority_group": "HARD_BLOCK",
+      "status": "BLOCK",
+      "condition": "avg_prep_minutes > 6.0",
+      "min_sample": 10,
+      "insufficient_sample_status": "UNKNOWN",
+      "action": "Block new ad spend; recommend peak staffing or narrowing delivery radius to 1.5-2.5km"
+    },
+    {
+      "rule_id": "R004",
+      "name": "On-Time Fulfillment Redline",
+      "scope": ["historical"],
+      "priority_group": "HARD_BLOCK",
+      "status": "BLOCK",
+      "condition": "on_time_rate < 0.98",
+      "min_sample": 20,
+      "insufficient_sample_status": "UNKNOWN",
+      "action": "Block new ad spend; prioritize fulfillment and packaging fixes"
+    },
+    {
+      "rule_id": "R005",
+      "name": "Target SKU Out of Stock",
+      "scope": ["all"],
+      "priority_group": "HARD_BLOCK",
+      "status": "BLOCK",
+      "condition": "target SKU availability_status == 'unavailable' or core stock_status == 'out_of_stock'",
+      "min_sample": 0,
+      "action": "Block promoting affected SKU; recommend restock or available SKU switch"
+    },
+    {
+      "rule_id": "R007",
+      "name": "Missing Required Data / Insufficient Sample",
+      "scope": ["all"],
+      "priority_group": "UNKNOWN",
+      "status": "UNKNOWN",
+      "condition": "Required metric for go/no-go decision is null, sample below threshold, or critical tool failed",
+      "min_sample": 0,
+      "action": "Withhold affirmative profit/ad recommendation and list missing_fields without masking confirmed BLOCKs"
+    },
+    {
+      "rule_id": "R008",
+      "name": "Insufficient Historical Sample Restriction",
+      "scope": ["historical"],
+      "priority_group": "RESTRICT",
+      "status": "RESTRICT",
+      "condition": "price_change_samples < 3 or revenue_history_days < 3",
+      "min_sample": 0,
+      "action": "Forbid permanent full-store price cuts or trend extrapolation; allow small-scale test only"
+    },
+    {
+      "rule_id": "R002",
+      "name": "Low Contribution Profit Warning",
+      "scope": ["historical", "simulation"],
+      "priority_group": "WARN",
+      "status": "WARN",
+      "condition": "0 < order_contribution_profit_pre_ad_fen < 400",
+      "min_sample_historical": 1,
+      "min_sample_simulation": 0,
+      "action": "Allow with strong low-margin warning (traffic driver only, avoid heavy ad scaling)"
+    },
+    {
+      "rule_id": "R006",
+      "name": "Stock Below Reorder Point",
+      "scope": ["all"],
+      "priority_group": "WARN",
+      "status": "WARN",
+      "condition": "stock_status == 'below_reorder'",
+      "min_sample": 0,
+      "action": "Allow operations with urgent restock reminder"
+    },
+    {
+      "rule_id": "R011",
+      "name": "Elevated Bad Review Rate Warning",
+      "scope": ["historical"],
+      "priority_group": "WARN",
+      "status": "WARN",
+      "condition": "bad_review_rate > 0.08",
+      "min_sample": 20,
+      "insufficient_sample_status": "UNKNOWN",
+      "action": "Warn on reputation risk; inspect taste, spillage, or delay complaints"
+    }
+  ]
+}

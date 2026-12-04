@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ShopPulseAgentResponse",
+  "type": "object",
+  "required": [
+    "intent",
+    "diagnosis_status",
+    "decision",
+    "summary",
+    "findings",
+    "rule_hits",
+    "actions",
+    "missing_fields",
+    "data_mode",
+    "snapshot_id",
+    "tool_trace"
+  ],
+  "properties": {
+    "intent": {
+      "type": "string",
+      "enum": [
+        "break_even_check",
+        "revenue_decline",
+        "profit_erosion",
+        "bundle_or_pricing",
+        "ads_decision",
+        "inventory_check",
+        "clarification_needed",
+        "compliance_violation"
+      ]
+    },
+    "diagnosis_status": {
+      "type": "string",
+      "enum": ["completed", "partial", "needs_clarification"]
+    },
+    "decision": {
+      "type": "string",
+      "enum": ["approved", "blocked", "warn", "restricted", "needs_data"]
+    },
+    "summary": { "type": "string" },
+    "clarification_options": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["metric", "value", "source", "evidence_type"],
+        "properties": {
+          "metric": { "type": "string" },
+          "label": { "type": "string" },
+          "value": {},
+          "unit": { "type": "string" },
+          "source": { "type": "string" },
+          "evidence_type": {
+            "type": "string",
+            "enum": ["observed", "supported_hypothesis", "unverified_hypothesis"]
+          }
+        }
+      }
+    },
+    "rule_hits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["rule_id", "status", "message"],
+        "properties": {
+          "rule_id": { "type": "string" },
+          "status": { "type": "string", "enum": ["BLOCK", "UNKNOWN", "RESTRICT", "WARN", "PASS"] },
+          "actual": {},
+          "threshold": {},
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "recommended_bundles": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
+    "ads_card": {
+      "type": ["object", "null"]
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["action_id", "priority", "title", "watch_metric", "execution_mode"],
+        "properties": {
+          "action_id": { "type": "string" },
+          "priority": { "type": "integer" },
+          "title": { "type": "string" },
+          "watch_metric": { "type": "string" },
+          "execution_mode": { "type": "string", "enum": ["manual_confirm"] }
+        }
+      }
+    },
+    "missing_fields": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "data_mode": {
+      "type": "string",
+      "enum": ["sandbox", "estimate", "merchant"]
+    },
+    "snapshot_id": { "type": "string" },
+    "tool_trace": {
+      "type": "array",
+      "items": { "type": "object" }
+    }
+  }
+}
