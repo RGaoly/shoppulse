@@ -71,3 +71,23 @@ def test_one_day_sales_are_restricted_for_trend_analysis(sandbox):
     status, decision, rules, _ = _trace_metadata([result], args)
     assert (status, decision) == ("partial", "restricted")
     assert any(hit["rule_id"] == "R008" for hit in rules)
+
+
+def test_model_query_can_retrieve_old_dated_observations(sandbox):
+    from backend.core.model import Parameter, save_parameter
+
+    conn, store = sandbox
+    with conn:
+        conn.execute("UPDATE stores SET data_mode='merchant' WHERE store_id=?", (store["store_id"],))
+        store = get_store(conn, store["store_id"])
+        old = save_parameter(conn, store, Parameter(key="hourly.offline.1600.guests", value=6,
+                             source="user_stated", valid_from="2026-11-01", valid_through="2026-11-01"))
+        for day in range(41):
+            save_parameter(conn, store, Parameter(key=f"cost.input_{day}", value=day, source="user_stated"))
+    first = call(conn, store, "get_business_model")["data"]
+    assert first["next_offset"] == 40
+    second = call(conn, store, "get_business_model", offset=first["next_offset"])["data"]
+    assert second["parameters"][-1]["record_id"] == old and second["next_offset"] is None
+    filtered = call(conn, store, "get_business_model", key_prefix="hourly.", on_date="2026-11-01")["data"]
+    assert [record["record_id"] for record in filtered["parameters"]] == [old]
+    assert call(conn, store, "get_business_model", key_prefix="hourly.", on_date="2026-11-02")["data"]["parameters"] == []

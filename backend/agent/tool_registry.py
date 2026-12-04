@@ -56,6 +56,13 @@ class Catalog(Args):
     pass
 
 
+class ModelQuery(Args):
+    key_prefix: Annotated[str, Field(pattern=r"^[a-z0-9_.]+$", max_length=96)] | None = None
+    on_date: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")] | None = None
+    offset: Annotated[int, Field(ge=0)] = 0
+    limit: Annotated[int, Field(ge=1, le=40)] = 40
+
+
 class BundleItem(Args):
     sku: Annotated[str, Field(pattern=r"^sku_\d+$")]
     qty: Annotated[int, Field(ge=1, le=100)] = 1
@@ -118,7 +125,7 @@ CONTRACTS = {
     "get_douyin_local_funnel": (Funnel, "查询抖音漏斗，或查询包含指定 SKU 的订单经济指标；商品级曝光等不可用。"),
     "get_campus_and_market_context": (Dates, "只读取门店已导入的天气和商圈数据，不查询实时天气。"),
     "list_catalog": (Catalog, "取得当前门店的商品名、短期 SKU 引用、售价、成本与可售状态。"),
-    "get_business_model": (Catalog, "读取本店对话已记录的事实与假设、来源状态及可引用的数值。"),
+    "get_business_model": (ModelQuery, "读取本店事实与假设；可按 key_prefix 或生效日期 on_date 筛选。有 next_offset 时继续翻页。"),
     "record_merchant_parameters": (ModelUpdate, "记录有来源和适用周期的档案、SKU、小时观察、成本、渠道或待验证假设。用户陈述的 evidence 必须是本轮原文，不能自称已确认或实际账本。"),
     "simulate_strategy": (Strategy, "根据同等时段的基线与预测总订单、扣优惠后收入、变动成本和额外预算（分）算增量利润并保存候选。须引用本店已保存的参数 record_id；预测是假设。单个观测窗口不能代表全天；阐明限制。不能确认、执行或录入实际值。"),
     "review_experiments": (Catalog, "读取本店手工实验和已经录入的实际反馈、利润误差及成本/支出偏差，不能修改实验。"),
@@ -270,10 +277,22 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
             "sku_name": minimize_text(row["sku_name"], 80),
         } for alias, row in _catalog(conn, store).items()}})
     if name == "get_business_model":
-        records = parameters(conn, store["store_id"])[:40] if store["data_mode"] == "merchant" else []
-        records.extend(p.model_dump(exclude={"evidence"}) for p in session.parameters)
+        if args.on_date and date.fromisoformat(args.on_date).isoformat() != args.on_date:
+            raise ValueError("INVALID_DATE_RANGE")
+        records = parameters(conn, store["store_id"]) if store["data_mode"] == "merchant" else []
+        records[:0] = [p.model_dump(exclude={"evidence"}) for p in reversed(session.parameters)]
+        filtered = outbound_parameters([
+            record for record in records
+            if (not args.key_prefix or record["key"].startswith(args.key_prefix))
+            and (not args.on_date or (
+                (not record["valid_from"] or record["valid_from"] <= args.on_date)
+                and (not record["valid_through"] or args.on_date <= record["valid_through"])
+            ))
+        ], include_ids=True)
+        end = args.offset + args.limit
         return _result({"facts": session.model(),
-                        "parameters": outbound_parameters(records, include_ids=True)})
+                        "parameters": filtered[args.offset:end],
+                        "next_offset": end if end < len(filtered) else None})
     if name in ("simulate_strategy", "review_experiments"):
         if store["data_mode"] != "merchant":
             raise ValueError("MERCHANT_MODE_REQUIRED")
