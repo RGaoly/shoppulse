@@ -199,13 +199,22 @@ def outbound_parameters(records, *, include_ids=False):
     return public
 
 
-def _remember(session, args, user_text):
-    quote = args.source_quote.strip()
+def _quoted_numbers(quote):
     values = set()
     for match in re.finditer(r"-?\d+(?:,\d{3})*(?:\.\d+)?\s*(?:万|%)?", quote):
         raw = match.group().strip().replace(",", "")
         scale = 10000 if raw.endswith("万") else Decimal("0.01") if raw.endswith("%") else 1
-        values.add(Decimal(raw.rstrip("万%")) * scale)
+        values.add(Decimal(raw.rstrip("万%").strip()) * scale)
+    digits = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+              "六": 6, "七": 7, "八": 8, "九": 9}
+    for match in re.finditer(r"(?<![零一二两三四五六七八九十百千万亿])([零一二两三四五六七八九])(?=名|人|座|位|杯|批|单)", quote):
+        values.add(Decimal(digits[match[1]]))
+    return values
+
+
+def _remember(session, args, user_text):
+    quote = args.source_quote.strip()
+    values = _quoted_numbers(quote)
     if args.field not in ALLOWED_FIELDS or not quote or quote not in user_text or Decimal(str(args.value)) not in values:
         raise ValueError("FACT_NOT_EXPLICIT_IN_CURRENT_MESSAGE")
     if args.field == "operating_days_per_month" and not (1 <= args.value <= 31 and args.value.is_integer()):
@@ -352,7 +361,7 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
                 if not entry.evidence or entry.evidence not in user_text:
                     raise ParameterSourceError("SOURCE_QUOTE_REQUIRED", index, "evidence")
                 if type(entry.value) in (int, float):
-                    values = {Decimal(n) for n in re.findall(r"-?\d+(?:\.\d+)?", entry.evidence)}
+                    values = _quoted_numbers(entry.evidence)
                     if Decimal(str(entry.value)) not in values:
                         raise ParameterSourceError("SOURCE_VALUE_REQUIRED", index, "value")
                 elif isinstance(entry.value, str) and entry.value not in entry.evidence:
