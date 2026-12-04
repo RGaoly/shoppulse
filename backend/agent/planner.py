@@ -286,7 +286,7 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                 break
             except llm_client.LLMCallError as exc:
                 request_event.update(status="error", error=exc.error_source)
-                if attempt == 2 or exc.error_source not in {"upstream_timeout", "upstream_disconnected"} or deadline - time.monotonic() < 2:
+                if attempt == 2 or exc.error_source not in {"upstream_timeout", "upstream_disconnected", "upstream_connection"} or deadline - time.monotonic() < 2:
                     raise
         request_event.update(status="received", latency_ms=response.get("latency_ms", 0))
         if response.get("request_id"):

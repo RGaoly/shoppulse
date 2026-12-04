@@ -2,6 +2,7 @@ import json
 from http.client import RemoteDisconnected
 import logging
 import os
+import ssl
 import re
 import time
 import urllib.error
@@ -317,16 +318,18 @@ def _post_chat_completions(
     except Exception as exc:
         latency_ms = int((time.perf_counter() - t0) * 1000)
         safe_msg = redact_secrets(f"{type(exc).__name__}: {exc}")
+        cause = getattr(exc, "reason", exc)
         logger.warning(
             "llm_network_error url=%s model=%s latency_ms=%s error=%s",
-            url, cfg["model"], latency_ms, type(exc).__name__,
+            url, cfg["model"], latency_ms, type(cause).__name__,
         )
-        cause = getattr(exc, "reason", exc)
         source = "proxy_or_network"
         if isinstance(cause, TimeoutError):
             source = "upstream_timeout"
         elif isinstance(cause, (RemoteDisconnected, ConnectionResetError)):
             source = "upstream_disconnected"
+        elif isinstance(cause, OSError) and not isinstance(cause, ssl.SSLCertVerificationError):
+            source = "upstream_connection"
         raise LLMCallError(
             f"网络或超时异常：{safe_msg}",
             error_source=source,
