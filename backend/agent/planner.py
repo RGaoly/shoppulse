@@ -271,10 +271,21 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
                 if name == "finish_turn":
                     if len(calls) != 1:
                         raise ValueError("FINISH_MUST_BE_SOLE_CALL")
+                    receipt = args.presentation == "receipt"
+                    if receipt:
+                        safe_tools = {"record_merchant_parameters", "get_business_model"}
+                        if not trace or args.actions or args.compliance != "allowed" or session.strategies or any(
+                            t["tool"] not in safe_tools or t["status"] != "ok" for t in trace
+                        ):
+                            raise ValueError("RECEIPT_REQUIRES_MODEL_RECORDS")
+                        args.summary = "已读取本店经营模型。" if not session.parameters else "已保存为待确认经营参数。"
                     summary, used_refs, actions = _finish(args, refs, observations)
                     event["evidence"] = "valid"
-                    _review(cfg, call_model, user_text, args, summary, actions, session.strategies)
-                    event["review"] = "passed"
+                    if receipt:
+                        event["review"] = "deterministic_receipt"
+                    else:
+                        _review(cfg, call_model, user_text, args, summary, actions, session.strategies)
+                        event["review"] = "passed"
                     if args.compliance == "prohibited":
                         session.changes.clear()
                         session.parameters.clear()
