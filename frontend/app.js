@@ -309,6 +309,34 @@ async function refreshStrategies() {
   }
   const path = '/api/merchant/' + current.store_id;
   const [{strategies}, {parameters}] = await Promise.all([api(path+'/strategies'), api(path+'/model')]);
+  const revisions = $('parameterRevisions');
+  revisions.replaceChildren();
+  for (const record of parameters) {
+    const row = node('div', null, 'card-box');
+    row.append(node('p', record.key + ' · ' + (record.value ?? '缺失') +
+      ' · ' + (record.confirmation === 'confirmed' ? '已确认' : '待确认') + ' · ' + record.source));
+    for (const [action, label] of [['confirm', '确认'], ['correct', '修正'], ['withdraw', '撤销']]) {
+      if (action === 'confirm' && record.confirmation === 'confirmed') continue;
+      const button = node('button', label, 'btn sm');
+      button.onclick = () => perform(async () => {
+        const payload = {action};
+        if (action === 'correct') {
+          const text = prompt('输入修正后的值', record.value ?? '');
+          if (text === null || !text.trim()) return;
+          const evidence = prompt('这次修正依据什么记录？');
+          if (!evidence?.trim()) return;
+          payload.replacement = {key: record.key, valid_from: record.valid_from,
+            valid_through: record.valid_through, evidence,
+            source: 'user_stated', value: /^-?\d+(?:\.\d+)?$/.test(text.trim()) ? Number(text) : text.trim()};
+        }
+        if (!confirm(label + ' ' + record.key + '？')) return;
+        await post(path + '/model/' + record.record_id + '/decision', payload);
+        await refreshStrategies();
+      });
+      row.append(button);
+    }
+    revisions.append(row);
+  }
   const select = $('strategyEvidence');
   const selected = new Set([...select.selectedOptions].map(option => option.value));
   select.replaceChildren(...parameters.map(p => new Option(

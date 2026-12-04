@@ -235,7 +235,7 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
         request_event = {"stage": "model_request", "purpose": "review" if tools == [REVIEW_TOOL] else "plan"}
         agent_trace.append(request_event)
         response = llm_client._post_chat_completions(config, msgs, tools=tools, temperature=0.0,
-                                                     max_tokens=1600, timeout=min(15, time_left))
+                                                     max_tokens=1600, timeout=time_left)
         request_event.update(status="received", latency_ms=response.get("latency_ms", 0))
         if response.get("request_id"):
             request_ids.append(llm_client.minimize_text(response["request_id"], 128))

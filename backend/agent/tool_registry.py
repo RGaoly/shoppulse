@@ -46,7 +46,7 @@ class Dates(Args):
 
 
 class Sales(Dates):
-    channel: Literal["all", "offline", "meituan", "taobao_flash", "douyin"] = "all"
+    channel: Literal["all", "offline", "meituan", "taobao_flash", "douyin"] = Field("all", description="offline 表示线下到店和堂食，all 是所有渠道合计；续问同一渠道时沿用此前渠道。")
     compare_to: Literal["previous_period", "last_week_same_days"] = "previous_period"
 
 
