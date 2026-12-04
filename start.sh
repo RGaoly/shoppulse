@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
+source scripts/process.sh
 
 if [ ! -x ".venv/bin/python" ]; then
   echo "未检测到虚拟环境 .venv，请先运行：./setup.sh"
@@ -26,7 +27,7 @@ LOG_FILE="logs/shoppulse.log"
 
 if [ -f "$PID_FILE" ]; then
   OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+  if is_shoppulse_process "$OLD_PID"; then
     echo "ShopPulse 已在运行（PID ${OLD_PID}）：http://${HOST}:${PORT}"
     exit 0
   fi

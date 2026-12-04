@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
+source scripts/process.sh
 
 PID_FILE=".run/shoppulse.pid"
 if [ ! -f "$PID_FILE" ]; then
@@ -17,21 +18,21 @@ if [ -z "$PID" ]; then
   exit 0
 fi
 
-if kill -0 "$PID" 2>/dev/null; then
+if is_shoppulse_process "$PID"; then
   echo "==> 正在停止 ShopPulse（PID ${PID}）..."
   kill "$PID" 2>/dev/null || true
   for _ in $(seq 1 20); do
-    if ! kill -0 "$PID" 2>/dev/null; then
+    if ! is_shoppulse_process "$PID"; then
       break
     fi
     sleep 0.25
   done
-  if kill -0 "$PID" 2>/dev/null; then
+  if is_shoppulse_process "$PID"; then
     kill -9 "$PID" 2>/dev/null || true
   fi
   echo "ShopPulse 已停止。"
 else
-  echo "进程 PID $PID 已不存在，已清理 PID 文件。"
+  echo "PID 文件未指向本目录的 ShopPulse 服务，已清理记录。"
 fi
 
 rm -f "$PID_FILE"
