@@ -87,6 +87,8 @@ class Ads(Dates):
 
 
 class StoreBreakEven(Args):
+    gross_margin_rate: Ratio | None = Field(None, description="扣商品变动成本后毛利率，尚未扣额外变动费用")
+    additional_variable_fee_rate: Ratio | None = Field(None, description="未计入商品成本的变动费用占营业额比例")
     avg_contribution_profit_yuan: SignedMoney | None = None
     monthly_fixed_cost_yuan: Money | None = None
     operating_days_per_month: Annotated[int, Field(ge=1, le=31)] | None = None
@@ -220,6 +222,22 @@ def _break_even(store, session, args):
         explicit = getattr(args, name)
         values[name] = explicit if explicit is not None else model.get(name, default)
         basis[name] = "scenario_input" if explicit is not None else "merchant_stated" if name in model else "store_profile"
+    if args.gross_margin_rate is not None or args.additional_variable_fee_rate is not None:
+        for name in ("gross_margin_rate", "additional_variable_fee_rate"):
+            values[name] = getattr(args, name)
+            basis[name] = "scenario_input"
+        missing = [name for name, value in values.items() if value is None and name != "avg_contribution_profit_yuan"]
+        result = {"scenario_inputs": values, "input_basis": basis, "daily_break_even_revenue_fen": None}
+        if missing:
+            return _result(result, missing=missing)
+        margin = Decimal(str(args.gross_margin_rate)) - Decimal(str(args.additional_variable_fee_rate))
+        result["contribution_margin_rate"] = float(margin)
+        if margin <= 0:
+            return _result(result, warnings=["NONPOSITIVE_CONTRIBUTION_MARGIN"])
+        costs = Decimal(str(values["monthly_fixed_cost_yuan"])) / Decimal(str(values["operating_days_per_month"]))
+        costs += Decimal(str(values["planned_daily_ad_spend_yuan"]))
+        result["daily_break_even_revenue_fen"] = yuan_to_fen(costs / margin)
+        return _result(result)
     missing = [name for name, value in values.items() if value is None]
     be, warnings = compute_dynamic_break_even(
         yuan_to_fen(values["monthly_fixed_cost_yuan"]), int(values["operating_days_per_month"]),

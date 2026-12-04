@@ -27,6 +27,7 @@ PLANNER_PROMPT = """你是 ShopPulse 的经营智能体。自行理解店主目�
 经营事实只能从店主本轮明确陈述写入，不能把估算或上轮模型结论当事实。不要猜测缺项或把沙盒当真实店。
 用 finish_turn 给结论，不能直接发自由文本。summary 和动作 text 中所有数字（包括日期、比例及金额）必须引用工具实际给出的
 number_refs 键，例如 [[e1.daily_avg_orders]]；单位由字段口径决定（后缀 _fen 将显示为元）。
+时间范围也须引用 period.start_date 和 period.end_date，或写“所查期间”。请直接使用 [[证据键]]，不要附加括号中的原始数值或重复单位。
 输出摘要只做解释，不在摘要给投放/上线等行动指令。要提可执行的行动须走 actions；投放或促销须引用对应模拟的证据 ID，
 工具报 BLOCK、UNKNOWN 或缺关键数据时不得提出执行建议，仍可给安全调查动作。没有计算需求时可直接 finish_turn。"""
 
@@ -225,6 +226,7 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
         latency_ms += response.get("latency_ms", 0)
         return response
 
+    previous_error = None
     for round_index in range(PLAN_LIMIT):
         agent_trace.append({"stage": "planning_round", "round": round_index + 1})
         response = call_model(cfg, messages, tool_definitions())
@@ -307,6 +309,20 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
             except ValueError as exc:
                 code = str(exc)
                 tool_result = {"status": "error", "error_code": code if re.fullmatch(r"[A-Z_]{1,60}", code) else "INVALID_TOOL_ARGUMENTS"}
+            if tool_result.get("error_code") == "UNSOURCED_NUMBER" and name == "finish_turn":
+                locations = []
+                for field, template in [("summary", args.summary), *[
+                    (f"actions[{i}].text", action.text) for i, action in enumerate(args.actions)
+                ]]:
+                    masked = REFERENCE.sub(lambda m: " " * len(m[0]), template)
+                    for match in re.finditer(UNSOURCED_NUMBER.pattern + r"|\[\[|\]\]", masked):
+                        locations.append({"field": field, "offset": match.start()})
+                tool_result.update(locations=locations[:32], correction="删除标记位置的裸数字（含日期、中文数量词）或换成本轮 number_refs 中的 [[键]]。保留其他已正确引用的指标。")
+            if tool_result["status"] == "error":
+                signature = (name, call["function"]["arguments"], tool_result.get("error_code"))
+                if signature == previous_error:
+                    tool_result["repeated_failure"] = "相同调用已失败，请按错误说明修改参数。"
+                previous_error = signature
             event.update(status=tool_result["status"], error=tool_result.get("error_code"))
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": _json(tool_result)})
     raise ValueError("AGENT_PLAN_LIMIT")
