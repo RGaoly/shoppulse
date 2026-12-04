@@ -652,9 +652,11 @@ def run_agent_turn(
             failure = str(exc) if str(exc) in {"AGENT_PLAN_LIMIT", "AGENT_TIME_LIMIT", "TOOL_LIMIT"} else "plan_or_validation_failed"
         except (TypeError, AttributeError, KeyError, IndexError):
             failure = "invalid_model_response"
+        staged = any(e["stage"] == "draft_saved" for e in agent_trace)
         fallback = {
             "intent": "clarification_needed", "diagnosis_status": "partial", "decision": "needs_data",
-            "summary": "模型诊断未完成或未通过校验。本轮未采纳模型推断；可重试，或使用独立看板和测算工具。",
+            "summary": "模型诊断未完成或未通过校验。本轮未采纳模型推断；可重试，或使用独立看板和测算工具。"
+                       + ("已校验的参数保存在本店草稿中，尚待店主确认。" if staged else ""),
             "findings": [], "rule_hits": [], "actions": [], "missing_fields": [],
             "tool_trace": [], "agent_trace": agent_trace + [{"stage": "failure", "reason": failure}],
             "data_mode": data_mode, "snapshot_id": store["snapshot_id"],

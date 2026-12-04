@@ -300,8 +300,8 @@ def _post_chat_completions(
         err_source = "upstream_llm" if is_json_err else ("proxy_or_network" if exc.code in (502, 503, 504) else "upstream_llm")
         safe_msg = minimize_text(err_msg or str(exc.reason), 200).replace(cfg["api_key"], "[REDACTED]")
         logger.warning(
-            "llm_http_error source=%s url=%s model=%s status=%s content_type=%s request_id=%s latency_ms=%s error=%s",
-            err_source, url, cfg["model"], exc.code, content_type, req_id, latency_ms, safe_msg[:200],
+            "llm_http_error source=%s url=%s model=%s status=%s content_type=%s request_id=%s latency_ms=%s",
+            err_source, url, cfg["model"], exc.code, content_type, req_id, latency_ms,
         )
         raise LLMCallError(
             f"HTTP {exc.code}: {safe_msg}",
@@ -318,7 +318,7 @@ def _post_chat_completions(
         safe_msg = redact_secrets(f"{type(exc).__name__}: {exc}")
         logger.warning(
             "llm_network_error url=%s model=%s latency_ms=%s error=%s",
-            url, cfg["model"], latency_ms, safe_msg[:200],
+            url, cfg["model"], latency_ms, type(exc).__name__,
         )
         raise LLMCallError(
             f"网络或超时异常：{safe_msg}",

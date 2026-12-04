@@ -151,15 +151,16 @@ def _finish(args, refs, observations):
     return summary, list(dict.fromkeys(used)), actions
 
 
-def _review(cfg, call_model, user_text, args, summary, actions, strategies):
+def _review(cfg, call_model, user_text, args, summary, actions, strategies, trace):
     messages = [
         {"role": "system", "content": (
             "独立审核经营建议。只调用 review_answer。审核针对建议和实际意图，不是关键词匹配："
             "拒绝实际请求违规操作用 prohibited；指出或劝阻违规、询问合规替代、表达不想违规是 allowed。"
             "如回复建议刷单、虚构原价、买评删评、滥用隐私或违规售卖，或在摘要中绕开工具给出投放或上线指令，"
-            "必须给 revise；对于已明确拒绝的实际违规请求可给 prohibited。仅在有必要时阻止。")},
+            "必须给 revise；对于已明确拒绝的实际违规请求可给 prohibited。核对执行声明：写入、修改或确认必须有对应成功工具，待确认不可称已确认。仅在有必要时阻止。")},
         {"role": "user", "content": _json({"question": user_text, "summary": summary,
                                          "classification": args.compliance, "actions": actions,
+                                         "executed_tools": [{"tool": t["tool"], "status": t["status"]} for t in trace],
                                          "hypothetical_strategies": strategies})},
     ]
     response = call_model(cfg, messages, [REVIEW_TOOL])
@@ -284,7 +285,7 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
                     if receipt:
                         event["review"] = "deterministic_receipt"
                     else:
-                        _review(cfg, call_model, user_text, args, summary, actions, session.strategies)
+                        _review(cfg, call_model, user_text, args, summary, actions, session.strategies, trace)
                         event["review"] = "passed"
                     if args.compliance == "prohibited":
                         session.changes.clear()
@@ -294,6 +295,7 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
                                        for t in trace if t["status"] != "error"]
                     memory = llm_client.minimize_text(summary + "\n已执行工具：" + _json(completed_tools), 1800)
                     session.commit(conn, user_text, memory, {"findings": [refs[ref] for ref in used_refs], "tools": trace})
+                    agent_trace.append({"stage": "transaction", "status": "committed"})
                     status, decision, rules, missing = _trace_metadata(trace, args)
                     return {
                         "intent": "compliance_violation" if args.compliance == "prohibited" else args.intent,
