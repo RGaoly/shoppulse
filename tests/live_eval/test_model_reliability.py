@@ -44,6 +44,11 @@ def test_merchant_profile_and_revision(tmp_path, monkeypatch, question):
         restored = ask(owner, store, "重新从数据库查当前门店已确认的座位数，并引用记录。")
         assert restored["session_id"] != first["session_id"]
         assert any(f["source"] == "get_business_model" and f["value"] == 19 for f in restored["findings"])
+        foreign_session = owner.post("/api/chat", json={
+            "store_id": "sandbox_store", "data_mode": "sandbox", "session_id": first["session_id"],
+            "message": "恢复经营模型", "llm_config": {"provider": "deepseek", "api_key": os.environ["DEEPSEEK_API_KEY"]},
+        })
+        assert foreign_session.status_code == 404
         assert stranger.get(path).status_code == 403
         other = stranger.post("/api/merchant").json()["store_id"]
         assert stranger.get(f"/api/merchant/{other}/model").json()["parameters"] == []
