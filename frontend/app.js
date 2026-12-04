@@ -308,9 +308,22 @@ async function refreshStrategies() {
     return;
   }
   const path = '/api/merchant/' + current.store_id;
-  const [{strategies}, {parameters}] = await Promise.all([api(path+'/strategies'), api(path+'/model')]);
+  const [{strategies}, {parameters}, {drafts}] = await Promise.all([api(path+'/strategies'), api(path+'/model'), api(path+'/model/drafts')]);
   const revisions = $('parameterRevisions');
   revisions.replaceChildren();
+  for (const draft of drafts) {
+    const row = node('div', null, 'card-box');
+    row.append(node('strong', '未完成会话的参数草稿'));
+    for (const entry of draft.entries) row.append(node('p', entry.key + ' · ' + entry.value + ' · ' + entry.source));
+    const accept = node('button', '存为待确认参数', 'btn sm');
+    accept.onclick = () => perform(async () => {
+      if (!confirm('将这些草稿条目保存为待确认参数？')) return;
+      await post(path + '/model/drafts/' + draft.draft_id + '/accept', {});
+      await refreshStrategies();
+    });
+    row.append(accept);
+    revisions.append(row);
+  }
   for (const record of parameters) {
     const row = node('div', null, 'card-box');
     row.append(node('p', record.key + ' · ' + (record.value ?? '缺失') +

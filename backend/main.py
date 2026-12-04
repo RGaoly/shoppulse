@@ -522,6 +522,27 @@ def get_parameter_drafts(request: Request, store_id: str, conn=Depends(database)
                         "created_at": row["created_at"]} for row in rows]}
 
 
+@app.post("/api/merchant/{store_id}/model/drafts/{draft_id}/accept")
+def accept_parameter_draft(request: Request, store_id: str, draft_id: str, conn=Depends(database)):
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        store = require_merchant(request, conn, store_id)
+        row = conn.execute("SELECT payload FROM merchant_parameter_drafts WHERE draft_id=? AND store_id=? "
+                           "AND owner_id=? AND snapshot_id=?", (draft_id, store_id, store_id, store["snapshot_id"])).fetchone()
+        if row is None:
+            raise HTTPException(409, "草稿已处理或快照已变化")
+        entries = [Parameter.model_validate(item) for item in json.loads(row["payload"])]
+        keys = {(p["key"], p["valid_from"], p["valid_through"]) for p in parameters(conn, store_id)}
+        for entry in entries:
+            identity = (entry.key, entry.valid_from, entry.valid_through)
+            if identity in keys:
+                raise HTTPException(409, "草稿有重复参数，请逐条核对现有记录")
+            keys.add(identity)
+            save_parameter(conn, store, entry)
+        conn.execute("DELETE FROM merchant_parameter_drafts WHERE draft_id=?", (draft_id,))
+    return {"saved_pending": len(entries)}
+
+
 class ParameterDecision(BaseModel):
     action: Literal["confirm", "correct", "withdraw"]
     replacement: Parameter | None = None

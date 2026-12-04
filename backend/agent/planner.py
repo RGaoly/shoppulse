@@ -215,6 +215,27 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
     if agent_trace is None:
         agent_trace = []
     session = load_session(conn, store, owner_id, session_id)
+    try:
+        return _execute_plan(conn, store, message, cfg, start_date, end_date, session, faults, agent_trace)
+    except (ValueError, llm_client.LLMCallError):
+        _retain_draft(conn, session, agent_trace)
+        raise
+
+
+def _retain_draft(conn, session, agent_trace):
+    if session.parameters and session.data_source == "merchant":
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute("SELECT snapshot_id FROM stores WHERE store_id=?", (session.store_id,)).fetchone()
+            if current and current["snapshot_id"] == session.snapshot_id:
+                draft_id = uuid.uuid4().hex
+                conn.execute("INSERT INTO merchant_parameter_drafts VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (draft_id, session.store_id, session.owner_id, session.snapshot_id, session.session_id,
+                              _json([entry.model_dump() for entry in session.parameters]), now_iso()))
+                agent_trace.append({"stage": "draft_saved", "count": len(session.parameters)})
+
+
+def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faults, agent_trace):
     user_text = llm_client.minimize_text(message.replace(cfg["api_key"], "[已脱敏]"), 2000)
     context = _requested_scope(conn, store, start_date, end_date)
     context["business_model"] = session.model()
@@ -365,14 +386,4 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
                 previous_error = signature
             event.update(status=tool_result["status"], error=tool_result.get("error_code"))
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": _json(tool_result)})
-    if session.parameters and store["data_mode"] == "merchant":
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            current = conn.execute("SELECT snapshot_id FROM stores WHERE store_id=?", (store["store_id"],)).fetchone()
-            if current and current["snapshot_id"] == session.snapshot_id:
-                draft_id = uuid.uuid4().hex
-                conn.execute("INSERT INTO merchant_parameter_drafts VALUES (?, ?, ?, ?, ?, ?, ?)",
-                             (draft_id, session.store_id, owner_id, session.snapshot_id, session.session_id,
-                              _json([entry.model_dump() for entry in session.parameters]), now_iso()))
-                agent_trace.append({"stage": "draft_saved", "count": len(session.parameters)})
     raise ValueError("AGENT_PLAN_LIMIT")
