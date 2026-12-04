@@ -382,10 +382,13 @@ async function refreshStrategies() {
         const dates = prompt('开始日、结束日、可比时段（例如 2026-07-01,2026-07-07,16:00-17:00）');
         if (!dates) return;
         const [start,end,comparable_window] = dates.split(',').map(x=>x.trim());
+        const target = prompt('整个实验的目标增量利润（元），由店主设定');
+        if (target === null) return;
+        if (!target.trim() || !Number.isFinite(Number(target)) || Number(target) < 0) throw Error('目标利润无效');
         const stop_conditions = prompt('提前终止条件');
         if (!stop_conditions) return;
         await post(path+'/strategies/'+strategy.strategy_id+'/confirm',
-          {start,end,comparable_window,stop_conditions,target_incremental_profit_fen:strategy.predicted_incremental_profit_fen});
+          {start,end,comparable_window,stop_conditions,target_incremental_profit_fen:Math.round(Number(target)*100)});
       });
     } else if (exp?.status === 'confirmed') {
       button('标记已手工开始', () => post(path+'/experiments/'+exp.experiment_id,{status:'running'},'PATCH'));
@@ -397,13 +400,15 @@ async function refreshStrategies() {
         const [orders,revenue,cost,spend] = values.map(Number);
         if (values.length !== 4 || values.some(s=>!s) || !Number.isInteger(orders) ||
             !Number.isFinite(revenue) || [orders,cost,spend].some(n=>!Number.isFinite(n)||n<0)) throw Error('实际结果无效');
+        const observed_windows = exp.start === exp.end ? 1 : Number(prompt('这些合计实绩覆盖多少个可比营业时段？'));
+        if (!Number.isInteger(observed_windows) || observed_windows < 1) return;
         const feedback = prompt('店主反馈');
         if (!feedback) return;
         const next_decision = prompt('后续：iterate（调整）/stop（停止）/repeat（重复）/insufficient_evidence（证据不足）');
         if (!next_decision) return;
         await post(path+'/experiments/'+exp.experiment_id+'/results',
           {totals:{orders,net_revenue_fen:Math.round(revenue*100),variable_cost_fen:Math.round(cost*100)},
-           actual_spend_fen:Math.round(spend*100),feedback,next_decision});
+           actual_spend_fen:Math.round(spend*100),observed_windows,feedback,next_decision});
       });
     }
     if (exp && ['confirmed','running'].includes(exp.status)) {

@@ -62,6 +62,11 @@ class Catalog(Args):
     pass
 
 
+class ReviewQuery(Args):
+    offset: Annotated[int, Field(ge=0)] = 0
+    limit: Annotated[int, Field(ge=1, le=20)] = 8
+
+
 class ModelQuery(Args):
     key_prefix: Annotated[str, Field(pattern=r"^[a-z0-9_.]+$", max_length=96)] | None = None
     on_date: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")] | None = None
@@ -140,7 +145,7 @@ CONTRACTS = {
     "get_business_model": (ModelQuery, "读取本店事实与假设；可按 key_prefix 或生效日期 on_date 筛选。有 next_offset 时继续翻页。"),
     "record_merchant_parameters": (ModelUpdate, "记录有来源和适用周期的档案、SKU、小时观察、成本、渠道或待验证假设。同一观察窗口的汇总计数用 hourly. 前缀和独立字段存储，时段写在键或证据中；假设用 hypothesis.。用户陈述的 evidence 必须是本轮原文，不能自称已确认或实际账本。"),
     "simulate_strategy": (Strategy, "根据同等时段的基线与预测总订单、扣优惠后收入、变动成本和额外预算（分）算增量利润并保存候选。须引用本店已保存的参数 record_id；预测是假设。单个观测窗口不能代表全天；阐明限制。不能确认、执行或录入实际值。"),
-    "review_experiments": (Catalog, "读取本店手工实验和已经录入的实际反馈、利润误差及成本/支出偏差，不能修改实验。"),
+    "review_experiments": (ReviewQuery, "读取本店手工实验和已经录入的实际反馈、利润误差及成本/支出偏差，不能修改实验。"),
     "simulate_bundle": (Bundle, "按给定 SKU、渠道费率、包材和优惠计算假设促销方案，不执行。"),
     "simulate_ads": (Ads, "以该店抖音核销贡献利润和指定预算算保本或假设广告场景，不执行。"),
     "simulate_store_break_even": (StoreBreakEven, "从已知经营模型或显式假设推算日保本线，不写入账本。"),
@@ -339,12 +344,18 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
         if store["data_mode"] != "merchant":
             raise ValueError("MERCHANT_MODE_REQUIRED")
         if name == "review_experiments":
-            strategies = list_strategies(conn, store["store_id"])[:8]
-            for strategy in strategies:
-                evaluation = (strategy["experiment"] or {}).get("evaluation")
-                if evaluation:
-                    evaluation.pop("feedback", None)
-            return _result({"strategies": strategies})
+            completed = [s for s in list_strategies(conn, store["store_id"])
+                         if s["experiment"] and s["experiment"].get("evaluation")]
+            end = args.offset + args.limit
+            results = []
+            for strategy in completed[args.offset:end]:
+                exp = strategy["experiment"]
+                # Free-text owner notes remain local. Only typed result fields leave the store.
+                evaluation = {k: v for k, v in exp["evaluation"].items() if type(v) in (int, float, bool)}
+                results.append({"strategy_id": strategy["strategy_id"], "experiment": {
+                    "experiment_id": exp["experiment_id"], "start": exp["start"], "end": exp["end"],
+                    "status": exp["status"], "evaluation": evaluation}})
+            return _result({"strategies": results, "next_offset": end if end < len(completed) else None})
         candidate = make_strategy(args)
         validate_evidence(conn, store, candidate)
         session.strategies.append(candidate)

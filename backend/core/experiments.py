@@ -58,6 +58,7 @@ class Experiment(Input):
 
 
 class Actuals(Input):
+    observed_windows: Annotated[int, Field(ge=1, le=91)] | None = None
     totals: Economics
     actual_spend_fen: Nonnegative
     feedback: str = Field(min_length=1, max_length=400)
@@ -150,17 +151,20 @@ def record_actuals(conn, store, eid, actuals):
     if row["status"] not in ("running", "stopped") or row["actuals"] is not None:
         raise ValueError("EXPERIMENT_NOT_RUNNING")
     strategy = json.loads(row["strategy"])
-    actual = actuals.totals.contribution() - strategy["baseline_contribution_fen"] - actuals.actual_spend_fen
-    forecast_contribution = strategy["forecast_contribution_fen"]
-    predicted = strategy["predicted_incremental_profit_fen"]
-    target = json.loads(row["payload"])["target_incremental_profit_fen"]
-    result = {**actuals.model_dump(), "actual_incremental_profit_fen": actual,
+    period = json.loads(row["payload"])
+    days = (date.fromisoformat(period["end"]) - date.fromisoformat(period["start"])).days + 1
+    windows = actuals.observed_windows if actuals.observed_windows is not None else (1 if days == 1 else None)
+    if windows is None or windows > days:
+        raise ValueError("OBSERVED_WINDOW_COUNT_REQUIRED")
+    budget = windows * strategy["budget_fen"]
+    actual = actuals.totals.contribution() - windows * strategy["baseline_contribution_fen"] - actuals.actual_spend_fen
+    predicted = windows * strategy["predicted_incremental_profit_fen"]
+    result = {**actuals.model_dump(), "observed_windows": windows, "actual_incremental_profit_fen": actual,
               "predicted_incremental_profit_fen": predicted, "prediction_error_fen": actual - predicted,
-              "contribution_variance_fen": actuals.totals.contribution() - forecast_contribution,
-              "spend_variance_fen": actuals.actual_spend_fen - strategy["budget_fen"],
-              "target_met": actual >= target, "budget_exceeded": actuals.actual_spend_fen > strategy["budget_fen"]}
+              "contribution_variance_fen": actuals.totals.contribution() - windows * strategy["forecast_contribution_fen"],
+              "spend_variance_fen": actuals.actual_spend_fen - budget,
+              "target_met": actual >= period["target_incremental_profit_fen"], "budget_exceeded": actuals.actual_spend_fen > budget}
     if actuals.totals.orders:
-        period = json.loads(row["payload"])
         calibration_id = save_parameter(conn, store, Parameter(
             key=f"activity.{eid}.contribution_per_order_fen",
             value=round_half_up_int(Decimal(actuals.totals.contribution()) / actuals.totals.orders),

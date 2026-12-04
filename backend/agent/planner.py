@@ -214,7 +214,7 @@ def _trace_metadata(trace, finish):
     statuses = {rule["status"] for rule in rules}
     if "BLOCK" in statuses:
         decision = "blocked"
-    elif "UNKNOWN" in statuses or finish.status == "needs_clarification" or missing:
+    elif "UNKNOWN" in statuses or finish.status == "needs_clarification" or missing or any(t["status"] == "error" for t in trace):
         decision = "needs_data"
     elif "RESTRICT" in statuses:
         decision = "restricted"
