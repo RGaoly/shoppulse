@@ -4,6 +4,7 @@ import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -71,6 +72,10 @@ def redact_secrets(text: str) -> str:
     return _SECRET_PATTERN.sub("[REDACTED]", str(text))
 
 
+def minimize_text(text: str, limit: int) -> str:
+    return _CONTACT_PATTERN.sub("[已脱敏]", redact_secrets(text))[:limit]
+
+
 def load_dotenv_if_present(env_path: Optional[Path] = None) -> None:
     """Load local .env into os.environ (without overwriting existing env vars)."""
     global _ENV_LOADED
@@ -104,6 +109,15 @@ def normalize_chat_url(base_url: str) -> str:
     return f"{cleaned}/chat/completions"
 
 
+def _trusted_endpoint(value: str) -> bool:
+    try:
+        endpoint = urllib.parse.urlsplit(value)
+        return bool(endpoint.scheme == "https" and endpoint.hostname and
+                    not (endpoint.username or endpoint.password or endpoint.query or endpoint.fragment))
+    except ValueError:
+        return False
+
+
 def resolve_llm_config(override: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, str]]:
     """Resolve OpenAI-compatible LLM config from per-request override or local .env / env vars.
 
@@ -111,25 +125,37 @@ def resolve_llm_config(override: Optional[Dict[str, Any]] = None) -> Optional[Di
     """
     load_dotenv_if_present()
     cfg = override or {}
-    provider = (cfg.get("provider") or os.environ.get("SHOPPULSE_LLM_PROVIDER") or "").strip().lower()
-    api_key = (cfg.get("api_key") or "").strip()
-    source = "session" if api_key else "env"
+    user_key = (cfg.get("api_key") or "").strip()
+    if user_key:
+        provider = (cfg.get("provider") or "deepseek").strip().lower()
+        preset = PROVIDER_PRESETS.get(provider, {})
+        base_url = preset.get("base_url", "")
+        requested_url = (cfg.get("base_url") or base_url).strip()
+        model = (cfg.get("model") or preset.get("default_model", "")).strip()
+        if not base_url or normalize_chat_url(requested_url) not in {
+            normalize_chat_url(base_url),
+            normalize_chat_url(f"{base_url}/v1") if provider == "deepseek" else normalize_chat_url(base_url),
+        } or not model:
+            return None
+        return {"provider": provider, "api_key": user_key, "base_url": requested_url,
+                "model": model, "config_source": "session"}
 
-    if not api_key:
-        for env_name, prov in (
-            ("SHOPPULSE_LLM_API_KEY", provider or "deepseek"),
-            ("DEEPSEEK_API_KEY", "deepseek"),
-            ("ARK_API_KEY", "doubao"),
-            ("DASHSCOPE_API_KEY", "qwen"),
-            ("ZHIPU_API_KEY", "zhipu"),
-            ("MOONSHOT_API_KEY", "kimi"),
-        ):
-            val = (os.environ.get(env_name) or "").strip()
-            if val:
-                api_key = val
-                if not provider:
-                    provider = prov
-                break
+    provider = (os.environ.get("SHOPPULSE_LLM_PROVIDER") or "").strip().lower()
+    api_key = ""
+    for env_name, prov in (
+        ("SHOPPULSE_LLM_API_KEY", provider or "deepseek"),
+        ("DEEPSEEK_API_KEY", "deepseek"),
+        ("ARK_API_KEY", "doubao"),
+        ("DASHSCOPE_API_KEY", "qwen"),
+        ("ZHIPU_API_KEY", "zhipu"),
+        ("MOONSHOT_API_KEY", "kimi"),
+    ):
+        if provider and provider != prov:
+            continue
+        api_key = (os.environ.get(env_name) or "").strip()
+        if api_key:
+            provider = prov
+            break
 
     if not api_key:
         return None
@@ -137,17 +163,17 @@ def resolve_llm_config(override: Optional[Dict[str, Any]] = None) -> Optional[Di
     if not provider:
         provider = "deepseek"
     preset = PROVIDER_PRESETS.get(provider, PROVIDER_PRESETS["custom"])
-    base_url = (cfg.get("base_url") or os.environ.get("SHOPPULSE_LLM_BASE_URL") or preset["base_url"]).strip().rstrip("/")
-    model = (cfg.get("model") or os.environ.get("SHOPPULSE_LLM_MODEL") or preset["default_model"]).strip()
+    base_url = (os.environ.get("SHOPPULSE_LLM_BASE_URL") or preset["base_url"]).strip().rstrip("/")
+    model = (os.environ.get("SHOPPULSE_LLM_MODEL") or preset["default_model"]).strip()
 
-    if not base_url or not model:
+    if not _trusted_endpoint(base_url) or not model:
         return None
     return {
         "provider": provider,
         "api_key": api_key,
         "base_url": base_url,
         "model": model,
-        "config_source": source,
+        "config_source": "env",
     }
 
 
@@ -184,18 +210,24 @@ def _is_deepseek_endpoint(cfg: Dict[str, str]) -> bool:
     return cfg.get("provider") == "deepseek" or "deepseek.com" in (cfg.get("base_url") or "").lower()
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _post_chat_completions(
     cfg: Dict[str, str],
-    messages: List[Dict[str, str]],
+    messages: List[Dict[str, Any]],
     *,
     temperature: float = 0.2,
     max_tokens: int = 700,
     timeout: float = 20.0,
+    tools: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     url = normalize_chat_url(cfg["base_url"])
-    if not url.startswith(("https://", "http://")):
+    if not _trusted_endpoint(url):
         raise LLMCallError(
-            "Base URL 必须以 https:// 或 http:// 开头",
+            "模型服务必须使用可信 HTTPS 地址",
             error_source="app_validation",
             request_url=url,
         )
@@ -209,6 +241,9 @@ def _post_chat_completions(
     # DeepSeek V4+ enables thinking mode by default; disable for fast deterministic tool-grounded turns
     if _is_deepseek_endpoint(cfg):
         payload["thinking"] = {"type": "disabled"}
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
 
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
@@ -224,10 +259,13 @@ def _post_chat_completions(
     )
     t0 = time.perf_counter()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=timeout) as resp:
             status_code = getattr(resp, "status", 200)
             content_type = resp.headers.get("Content-Type", "")
-            raw = resp.read().decode("utf-8", errors="replace")
+            raw = resp.read(1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                raise LLMCallError("模型响应超出限制", error_source="upstream_llm", request_url=url)
+            raw = raw.decode("utf-8", errors="replace")
             req_id = _extract_request_id(resp.headers, raw)
             latency_ms = int((time.perf_counter() - t0) * 1000)
             try:
@@ -250,7 +288,7 @@ def _post_chat_completions(
         content_type = exc.headers.get("Content-Type", "") if exc.headers else ""
         err_body = ""
         try:
-            err_body = exc.read().decode("utf-8", errors="ignore")
+            err_body = exc.read(8192).decode("utf-8", errors="ignore")
         except Exception:
             pass
         req_id = _extract_request_id(exc.headers, err_body)
@@ -267,7 +305,7 @@ def _post_chat_completions(
         except Exception:
             err_msg = err_body.strip()[:200]
         err_source = "upstream_llm" if is_json_err else ("proxy_or_network" if exc.code in (502, 503, 504) else "upstream_llm")
-        safe_msg = redact_secrets(err_msg or str(exc.reason))
+        safe_msg = minimize_text(err_msg or str(exc.reason), 200).replace(cfg["api_key"], "[REDACTED]")
         logger.warning(
             "llm_http_error source=%s url=%s model=%s status=%s content_type=%s request_id=%s latency_ms=%s error=%s",
             err_source, url, cfg["model"], exc.code, content_type, req_id, latency_ms, safe_msg[:200],
@@ -295,17 +333,22 @@ def _post_chat_completions(
             request_url=url,
         ) from exc
 
+    if not isinstance(data, dict):
+        raise LLMCallError("模型响应格式无效", error_source="upstream_llm", request_url=url)
     choices = data.get("choices") or []
     content = ""
+    tool_calls = []
     if choices:
         msg_obj = choices[0].get("message") or {}
         content = (msg_obj.get("content") or "").strip()
+        tool_calls = msg_obj.get("tool_calls") or []
     logger.info(
         "llm_ok url=%s model=%s status=%s content_type=%s request_id=%s latency_ms=%s",
         url, data.get("model") or cfg["model"], status_code, content_type, req_id, latency_ms,
     )
     return {
         "content": content,
+        "tool_calls": tool_calls,
         "latency_ms": latency_ms,
         "model": data.get("model") or cfg["model"],
         "request_id": req_id,
@@ -341,7 +384,7 @@ def test_llm_connection(override: Optional[Dict[str, Any]] = None) -> Dict[str, 
             "content_type": res["content_type"],
             "request_id": res["request_id"],
             "latency_ms": res["latency_ms"],
-            "reply": res["content"][:40],
+            "reply": minimize_text(res["content"].replace(cfg["api_key"], "[REDACTED]"), 40),
         }
     except LLMCallError as exc:
         return {

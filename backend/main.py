@@ -200,7 +200,14 @@ def llm_providers():
 
 
 @app.post("/api/llm/test")
-def llm_test(cfg: Optional[LLMConfig] = None):
+def llm_test(request: Request, cfg: Optional[LLMConfig] = None):
+    if not (cfg and cfg.api_key and cfg.api_key.strip()) and resolve_llm_config():
+        host = request.url.hostname
+        origin = request.headers.get("origin")
+        if (not request.client or request.client.host not in ("127.0.0.1", "::1")
+                or host not in ("localhost", "127.0.0.1", "::1")
+                or origin not in (None, str(request.base_url).rstrip("/"))):
+            raise HTTPException(403, "服务端 Key 的连通测试仅可在本机进行")
     return test_llm_connection(cfg.model_dump() if cfg else None)
 
 
