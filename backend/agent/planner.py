@@ -195,7 +195,9 @@ def _trace_metadata(trace, finish):
     return status, decision, rules, missing
 
 
-def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_id, session_id, faults):
+def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_id, session_id, faults, agent_trace=None):
+    if agent_trace is None:
+        agent_trace = []
     session = load_session(conn, store, owner_id, session_id)
     user_text = llm_client.minimize_text(message.replace(cfg["api_key"], "[已脱敏]"), 2000)
     context = _requested_scope(conn, store, start_date, end_date)
@@ -215,6 +217,7 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
         time_left = deadline - time.monotonic()
         if time_left <= 0:
             raise ValueError("AGENT_TIME_LIMIT")
+        agent_trace.append({"stage": "model_request", "purpose": "review" if tools == [REVIEW_TOOL] else "plan"})
         response = llm_client._post_chat_completions(config, msgs, tools=tools, temperature=0.0,
                                                      max_tokens=1600, timeout=min(15, time_left))
         if response.get("request_id"):
@@ -222,25 +225,32 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
         latency_ms += response.get("latency_ms", 0)
         return response
 
-    for _ in range(PLAN_LIMIT):
+    for round_index in range(PLAN_LIMIT):
+        agent_trace.append({"stage": "planning_round", "round": round_index + 1})
         response = call_model(cfg, messages, tool_definitions())
         try:
             calls = _read_calls(response)
-        except ValueError:
+        except ValueError as exc:
+            agent_trace.append({"stage": "protocol", "error": str(exc)})
             messages.append({"role": "user", "content": "请使用列出的原生工具，准备好后调用 finish_turn。"})
             continue
         messages.append({"role": "assistant", "content": None, "tool_calls": calls})
         for call in calls:
             name = call["function"]["name"]
+            event = {"stage": "tool", "tool": name if name in CONTRACTS else "unknown"}
+            agent_trace.append(event)
             try:
                 if name not in CONTRACTS:
                     raise ValueError("UNKNOWN_TOOL")
                 args = CONTRACTS[name][0].model_validate_json(call["function"]["arguments"])
+                event["arguments"] = "valid"
                 if name == "finish_turn":
                     if len(calls) != 1:
                         raise ValueError("FINISH_MUST_BE_SOLE_CALL")
                     summary, used_refs, actions = _finish(args, refs, observations)
+                    event["evidence"] = "valid"
                     _review(cfg, call_model, user_text, args, summary, actions, session.strategies)
+                    event["review"] = "passed"
                     if args.compliance == "prohibited":
                         session.changes.clear()
                         session.parameters.clear()
@@ -256,7 +266,7 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
                         "findings": [refs[ref] for ref in used_refs], "rule_hits": rules, "actions": actions,
                         "missing_fields": missing, "data_mode": store["data_mode"],
                         "snapshot_id": store["snapshot_id"], "session_id": session.session_id,
-                        "tool_trace": trace, "recommended_bundles": [],
+                        "agent_trace": agent_trace, "tool_trace": trace, "recommended_bundles": [],
                         "ads_card": next((t["result_preview"] for t in reversed(trace)
                                           if t["tool"] == "simulate_ads"), None),
                         "llm_meta": {"used": True, "mode": "agent", "provider": cfg["provider"],
@@ -279,12 +289,24 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
                                  "evidence_type": "observed" if name == "remember_business_fact" else "calculated",
                                  "evidence_id": ref, "period": date_args}
                 tool_result = {**item, "number_refs": numeric}
-            except ValidationError:
-                tool_result = {"status": "error", "error_code": "INVALID_TOOL_ARGUMENTS"}
+            except ValidationError as exc:
+                fields = []
+                for error in exc.errors(include_url=False, include_input=False, include_context=False):
+                    # Map unknown user-controlled property names to a fixed marker.
+                    schema = CONTRACTS[name][0].model_json_schema()
+                    known = set(schema.get("properties", {}))
+                    for definition in schema.get("$defs", {}).values():
+                        known.update(definition.get("properties", {}))
+                    path = [part if isinstance(part, int) or part in known else "?" for part in error["loc"]]
+                    fields.append({"path": path, "type": error["type"]})
+                event.update(arguments="invalid", fields=fields)
+                tool_result = {"status": "error", "error_code": "INVALID_TOOL_ARGUMENTS", "fields": fields,
+                               "correction": "按工具 schema 修正列出的字段，再重新提交。"}
             except SessionUnavailable:
                 raise
             except ValueError as exc:
                 code = str(exc)
                 tool_result = {"status": "error", "error_code": code if re.fullmatch(r"[A-Z_]{1,60}", code) else "INVALID_TOOL_ARGUMENTS"}
+            event.update(status=tool_result["status"], error=tool_result.get("error_code"))
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": _json(tool_result)})
     raise ValueError("AGENT_PLAN_LIMIT")

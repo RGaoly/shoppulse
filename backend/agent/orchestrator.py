@@ -638,24 +638,26 @@ def run_agent_turn(
     cfg = resolve_llm_config(llm_config, allow_server_key=allow_server_key)
     store = get_store(conn, store_id, data_mode)
     if cfg and store:
+        agent_trace = []
         try:
             return run_planned_turn(
                 conn, store, message, cfg, start_date=start_date, end_date=end_date,
-                owner_id=owner_id, session_id=session_id, faults=fault_tools,
+                owner_id=owner_id, session_id=session_id, faults=fault_tools, agent_trace=agent_trace,
             )
         except LLMCallError as exc:
             failure = exc.error_source
         except ValueError as exc:
             if str(exc) == "SESSION_NOT_AVAILABLE":
                 raise
-            failure = "plan_or_validation_failed"
+            failure = str(exc) if str(exc) in {"AGENT_PLAN_LIMIT", "AGENT_TIME_LIMIT", "TOOL_LIMIT"} else "plan_or_validation_failed"
         except (TypeError, AttributeError, KeyError, IndexError):
             failure = "invalid_model_response"
         fallback = {
             "intent": "clarification_needed", "diagnosis_status": "partial", "decision": "needs_data",
             "summary": "模型诊断未完成或未通过校验。本轮未采纳模型推断；可重试，或使用独立看板和测算工具。",
             "findings": [], "rule_hits": [], "actions": [], "missing_fields": [],
-            "tool_trace": [], "data_mode": data_mode, "snapshot_id": store["snapshot_id"],
+            "tool_trace": [], "agent_trace": agent_trace + [{"stage": "failure", "reason": failure}],
+            "data_mode": data_mode, "snapshot_id": store["snapshot_id"],
             "recommended_bundles": [], "ads_card": None,
         }
     else:
