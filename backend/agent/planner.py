@@ -282,7 +282,7 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                 break
             except llm_client.LLMCallError as exc:
                 request_event.update(status="error", error=exc.error_source)
-                if attempt == 2 or exc.error_source != "upstream_timeout" or deadline - time.monotonic() < 2:
+                if attempt == 2 or exc.error_source not in {"upstream_timeout", "upstream_disconnected"} or deadline - time.monotonic() < 2:
                     raise
         request_event.update(status="received", latency_ms=response.get("latency_ms", 0))
         if response.get("request_id"):
@@ -329,6 +329,8 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                             raise ValueError("RECEIPT_REQUIRES_MODEL_RECORDS")
                         args.summary = "已读取本店经营模型。" if not session.parameters else "已保存为待确认经营参数。"
                     summary, used_refs, actions = _finish(args, refs, observations)
+                    if any(p.key.startswith("hourly.") for p in session.parameters):
+                        summary += "\n时段汇总不能识别同一人是否经历多个环节，人次之比不能当作逐人追踪转化率。"
                     event["evidence"] = "valid"
                     if receipt:
                         event["review"] = "deterministic_receipt"

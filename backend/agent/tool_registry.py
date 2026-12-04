@@ -138,7 +138,7 @@ CONTRACTS = {
     "get_campus_and_market_context": (Dates, "只读取门店已导入的天气和商圈数据，不查询实时天气。"),
     "list_catalog": (Catalog, "取得当前门店的商品名、短期 SKU 引用、售价、成本与可售状态。"),
     "get_business_model": (ModelQuery, "读取本店事实与假设；可按 key_prefix 或生效日期 on_date 筛选。有 next_offset 时继续翻页。"),
-    "record_merchant_parameters": (ModelUpdate, "记录有来源和适用周期的档案、SKU、小时观察、成本、渠道或待验证假设。用户陈述的 evidence 必须是本轮原文，不能自称已确认或实际账本。"),
+    "record_merchant_parameters": (ModelUpdate, "记录有来源和适用周期的档案、SKU、小时观察、成本、渠道或待验证假设。同一观察窗口的汇总计数用 hourly. 前缀和独立字段存储，时段写在键或证据中；假设用 hypothesis.。用户陈述的 evidence 必须是本轮原文，不能自称已确认或实际账本。"),
     "simulate_strategy": (Strategy, "根据同等时段的基线与预测总订单、扣优惠后收入、变动成本和额外预算（分）算增量利润并保存候选。须引用本店已保存的参数 record_id；预测是假设。单个观测窗口不能代表全天；阐明限制。不能确认、执行或录入实际值。"),
     "review_experiments": (Catalog, "读取本店手工实验和已经录入的实际反馈、利润误差及成本/支出偏差，不能修改实验。"),
     "simulate_bundle": (Bundle, "按给定 SKU、渠道费率、包材和优惠计算假设促销方案，不执行。"),

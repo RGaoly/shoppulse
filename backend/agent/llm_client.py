@@ -1,4 +1,5 @@
 import json
+from http.client import RemoteDisconnected
 import logging
 import os
 import re
@@ -320,9 +321,15 @@ def _post_chat_completions(
             "llm_network_error url=%s model=%s latency_ms=%s error=%s",
             url, cfg["model"], latency_ms, type(exc).__name__,
         )
+        cause = getattr(exc, "reason", exc)
+        source = "proxy_or_network"
+        if isinstance(cause, TimeoutError):
+            source = "upstream_timeout"
+        elif isinstance(cause, (RemoteDisconnected, ConnectionResetError)):
+            source = "upstream_disconnected"
         raise LLMCallError(
             f"网络或超时异常：{safe_msg}",
-            error_source="upstream_timeout" if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError) else "proxy_or_network",
+            error_source=source,
             request_url=url,
         ) from exc
 
