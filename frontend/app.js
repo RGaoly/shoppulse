@@ -114,6 +114,37 @@ function node(tag, value, cls) {
   if (cls) el.className = cls;
   return el;
 }
+function collectFields(title, labels, defaults = []) {
+  const dialog = document.createElement('dialog');
+  const form = document.createElement('form');
+  form.method = 'dialog';
+  form.append(node('h3', title));
+  const inputs = labels.map((label, index) => {
+    const row = node('label', null, 'field-row');
+    const input = document.createElement('input');
+    input.required = true;
+    input.value = defaults[index] ?? '';
+    row.append(node('span', label), input);
+    form.append(row);
+    return input;
+  });
+  const submit = node('button', '提交', 'btn sm');
+  submit.value = 'submit';
+  const cancel = node('button', '取消', 'btn sm');
+  cancel.type = 'button';
+  cancel.onclick = () => dialog.close();
+  form.append(submit, cancel);
+  dialog.append(form);
+  document.body.append(dialog);
+  return new Promise(resolve => {
+    dialog.onclose = () => {
+      const values = dialog.returnValue === 'submit' ? inputs.map(input => input.value.trim()) : null;
+      dialog.remove();
+      resolve(values);
+    };
+    dialog.showModal();
+  });
+}
 function setViewMode(mode) {
   document.body.classList.toggle('lab-mode', mode === 'lab');
   $('btnOwnerMode').classList.toggle('active', mode === 'owner');
@@ -334,10 +365,9 @@ async function refreshStrategies() {
       button.onclick = () => perform(async () => {
         const payload = {action};
         if (action === 'correct') {
-          const text = prompt('输入修正后的值', record.value ?? '');
-          if (text === null || !text.trim()) return;
-          const evidence = prompt('这次修正依据什么记录？');
-          if (!evidence?.trim()) return;
+          const values = await collectFields('修正经营参数', ['修正后的值', '修正依据'], [record.value ?? '']);
+          if (!values) return;
+          const [text, evidence] = values;
           payload.replacement = {key: record.key, valid_from: record.valid_from,
             valid_through: record.valid_through, evidence,
             source: 'user_stated', value: /^-?\d+(?:\.\d+)?$/.test(text.trim()) ? Number(text) : text.trim()};
@@ -379,14 +409,11 @@ async function refreshStrategies() {
     };
     if (!exp && strategy.predicted_incremental_profit_fen > 0) {
       button('确认手工实验', async () => {
-        const dates = prompt('开始日、结束日、可比时段（例如 2026-07-01,2026-07-07,16:00-17:00）');
-        if (!dates) return;
-        const [start,end,comparable_window] = dates.split(',').map(x=>x.trim());
-        const target = prompt('整个实验的目标增量利润（元），由店主设定');
-        if (target === null) return;
-        if (!target.trim() || !Number.isFinite(Number(target)) || Number(target) < 0) throw Error('目标利润无效');
-        const stop_conditions = prompt('提前终止条件');
-        if (!stop_conditions) return;
+        const values = await collectFields('确认手工实验', ['开始日（YYYY-MM-DD）', '结束日（YYYY-MM-DD）',
+          '每日可比时段（HH:MM-HH:MM）', '整个实验的目标增量利润（元）', '提前终止条件']);
+        if (!values) return;
+        const [start, end, comparable_window, target, stop_conditions] = values;
+        if (!target || !Number.isFinite(Number(target)) || Number(target) < 0) throw Error('目标利润无效');
         await post(path+'/strategies/'+strategy.strategy_id+'/confirm',
           {start,end,comparable_window,stop_conditions,target_incremental_profit_fen:Math.round(Number(target)*100)});
       });
@@ -394,18 +421,16 @@ async function refreshStrategies() {
       button('标记已手工开始', () => post(path+'/experiments/'+exp.experiment_id,{status:'running'},'PATCH'));
     } else if (exp && ['running','stopped'].includes(exp.status) && !exp.evaluation) {
       button('录入结果', async () => {
-        const input = prompt('实际订单数、净收入(元)、变动成本(元)、额外支出(元)，逗号分隔');
-        if (!input) return;
-        const values = input.split(',').map(s=>s.trim());
-        const [orders,revenue,cost,spend] = values.map(Number);
-        if (values.length !== 4 || values.some(s=>!s) || !Number.isInteger(orders) ||
-            !Number.isFinite(revenue) || [orders,cost,spend].some(n=>!Number.isFinite(n)||n<0)) throw Error('实际结果无效');
-        const observed_windows = exp.start === exp.end ? 1 : Number(prompt('这些合计实绩覆盖多少个可比营业时段？'));
-        if (!Number.isInteger(observed_windows) || observed_windows < 1) return;
-        const feedback = prompt('店主反馈');
-        if (!feedback) return;
-        const next_decision = prompt('后续：iterate（调整）/stop（停止）/repeat（重复）/insufficient_evidence（证据不足）');
-        if (!next_decision) return;
+        const values = await collectFields('录入实验结果', ['实际订单数', '净收入（元）', '变动成本（元）',
+          '额外支出（元）', '实际观察窗口数', '店主反馈', '后续决定（iterate / stop / repeat / insufficient_evidence）'],
+          ['', '', '', '', exp.start === exp.end ? '1' : '', '', '']);
+        if (!values) return;
+        const [orders, revenue, cost, spend, observed_windows] = values.slice(0, 5).map(Number);
+        const [, , , , , feedback, next_decision] = values;
+        if (!Number.isInteger(orders) || !Number.isInteger(observed_windows) || observed_windows < 1 ||
+            !Number.isFinite(revenue) || [orders, cost, spend].some(n => !Number.isFinite(n) || n < 0)) {
+          throw Error('实际结果无效');
+        }
         await post(path+'/experiments/'+exp.experiment_id+'/results',
           {totals:{orders,net_revenue_fen:Math.round(revenue*100),variable_cost_fen:Math.round(cost*100)},
            actual_spend_fen:Math.round(spend*100),observed_windows,feedback,next_decision});
