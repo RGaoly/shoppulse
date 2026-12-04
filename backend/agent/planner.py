@@ -73,7 +73,8 @@ def _number_basis(tool, metric, data):
         return "simulation_assumption" if data.get("basis") == "assumption" else "user_stated"
     if parts[0] == "scenario_inputs":
         return {"scenario_input": "simulation_assumption", "merchant_stated": "user_stated",
-                "store_profile": "observed"}.get(data.get("input_basis", {}).get(parts[-1]), "simulation_assumption")
+                "store_profile": "observed", "actual": "observed", "user_stated": "user_stated",
+                "market_estimate": "unverified_hypothesis"}.get(data.get("input_basis", {}).get(parts[-1]), "simulation_assumption")
     if tool == "simulate_strategy" and parts[0] in ("forecast", "budget_fen"):
         return "planned"
     return "calculated"
@@ -440,6 +441,8 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                     for ref in sorted(selected - refs.keys())[:16]
                 ]
                 tool_result["correction"] = "只可引用工具实际返回的键。逐项核对字段含义；没有对应证据时删去该项或查询所需指标。"
+            if tool_result.get("error_code") == "UNSUPPORTED_SCENARIO_INPUT":
+                tool_result["correction"] = "只传店主给出的原始假设，不可自行合并费率或补零。费用或成本不明时询问；门店已有的工具默认参数可省略。"
             if tool_result.get("error_code") == "UNKNOWN_MERCHANT_EVIDENCE":
                 tool_result.update(allowed_evidence=list(record_aliases), correction="用本轮经营模型返回的 record_id，缺少时先读取对应参数。")
             if tool_result.get("error_code") == "UNKNOWN_ACTION_EVIDENCE":

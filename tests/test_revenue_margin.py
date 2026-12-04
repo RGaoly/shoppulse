@@ -21,3 +21,22 @@ def test_margin_inputs(rates, expected, warning, missing):
         assert warning in result["warnings"]
     if missing:
         assert missing in result["missing_fields"]
+
+
+def test_unstated_scenario_rate_cannot_become_financial_evidence():
+    from contextlib import closing
+    from backend.agent.session import load_session
+    from backend.agent.tool_registry import dispatch
+    from backend.core.db import get_connection, get_store, init_db
+    from backend.core.importer import upsert_store_from_csv
+
+    with closing(get_connection(":memory:")) as db:
+        init_db(db)
+        upsert_store_from_csv(db, "merchant", "merchant", "store_name,active_channels\n合成门店,offline\n")
+        store = get_store(db, "merchant")
+        session = load_session(db, store, "owner", None)
+        args = StoreBreakEven(monthly_fixed_cost_yuan=28250, operating_days_per_month=30,
+                              gross_margin_rate=.82, additional_variable_fee_rate=.05)
+        with pytest.raises(ValueError, match="UNSUPPORTED_SCENARIO_INPUT"):
+            dispatch(db, store, session, "simulate_store_break_even", args,
+                     "月固定成本28250元，营业30天，毛利率82%，额外变动费用未知。", set())

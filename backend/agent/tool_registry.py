@@ -382,7 +382,30 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
     if name == "remember_business_fact":
         return _remember(session, args, user_text)
     if name == "simulate_store_break_even":
-        return _break_even(store, session, args)
+        # Evidence in a tool output cannot establish a scenario input the owner never gave.
+        quotes = [user_text] + [m["content"] for m in session.turns if m["role"] == "user"]
+        provided = set().union(*(_quoted_numbers(text) for text in quotes))
+        supplied = args.model_dump(exclude_none=True)
+        stored_basis = {}
+        current_date = date.today().isoformat()
+        confirmed = [p for p in parameters(conn, store["store_id"]) if p["confirmation"] == "confirmed"
+                     and p["snapshot_id"] == store["snapshot_id"] and type(p["value"]) in (int, float)
+                     and (not p["valid_from"] or p["valid_from"] <= current_date)
+                     and (not p["valid_through"] or p["valid_through"] >= current_date)]
+        for field, value in supplied.items():
+            if Decimal(str(value)) in provided:
+                continue
+            matches = [p for p in confirmed if p["key"].split(".")[-1] == field]
+            if len(matches) == 1 and value == matches[0]["value"]:
+                stored_basis[field] = matches[0]["source"]
+                continue
+            if field == "planned_daily_ad_spend_yuan" and value == 0 and store["planned_daily_ad_spend_fen"] == 0:
+                args = args.model_copy(update={field: None})
+                continue
+            raise ValueError("UNSUPPORTED_SCENARIO_INPUT")
+        result = _break_even(store, session, args)
+        result["data"]["input_basis"].update(stored_basis)
+        return result
     if name == "simulate_bundle":
         catalog = _catalog(conn, store)
         if args.channel not in store["active_channels"] or args.merchant_discount_yuan > args.price_yuan:
