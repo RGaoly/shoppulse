@@ -48,3 +48,12 @@ def test_merchant_ad_spend_requires_every_requested_channel_day(sandbox):
         conn.execute("INSERT INTO ops_and_traffic_daily (store_id,biz_date,channel,daily_ad_spend_fen) VALUES (?,'2026-11-29','offline',0)", (sid,))
     complete = call(conn, store, "get_store_sales_overview", **query)
     assert complete["data"]["daily_operating_profit_fen"] is not None
+
+
+def test_ads_with_observed_negative_order_contribution_trigger_r001(sandbox):
+    conn, store = sandbox
+    with conn:
+        conn.execute("UPDATE orders_fact SET platform_tech_fee_fen=100000 WHERE store_id=? AND channel='douyin'", (store["store_id"],))
+    result = call(conn, store, "simulate_ads", start_date="2026-11-23", end_date="2026-11-29", budget_yuan=100.0)
+    assert result["guardrail"]["decision"] == "blocked"
+    assert any(hit["rule_id"] == "R001" and hit["actual"] < 0 for hit in result["guardrail"]["rule_hits"])

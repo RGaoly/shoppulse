@@ -352,7 +352,7 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
         signals = (ops["data"] or {}).get("ops_inventory", {})
         sim["guardrail"] = evaluate_guardrails({
             "avg_prep_minutes": None, "on_time_rate": None, "stock_status": None, **signals,
-            "order_contribution_profit_pre_ad_fen": data.get("avg_contribution_profit_pre_ad_fen"),
+            "order_contribution_profit_pre_ad_fen": base.get("redeemed_contribution_profit_pre_ad_fen"),
             "net_incremental_profit_fen": data.get("net_incremental_profit_fen"), "is_ads_check": True,
         }, scope="simulation", sub_intent=args.goal)
         missing = set(funnel["missing_fields"]) | set(sim["guardrail"]["missing_fields"])
