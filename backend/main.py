@@ -511,6 +511,37 @@ def update_merchant_model(request: Request, store_id: str, param: Parameter, con
     return {"record_id": record_id, **param.model_dump()}
 
 
+class ParameterDecision(BaseModel):
+    action: Literal["confirm", "correct", "withdraw"]
+    replacement: Parameter | None = None
+
+
+@app.post("/api/merchant/{store_id}/model/{record_id}/decision")
+def decide_parameter(request: Request, store_id: str, record_id: str, decision: ParameterDecision,
+                     conn=Depends(database)):
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        store = require_merchant(request, conn, store_id)
+        current = next((p for p in parameters(conn, store_id) if p["record_id"] == record_id), None)
+        if current is None:
+            raise HTTPException(409, "记录已更新或不可用，请刷新经营模型")
+        original = Parameter.model_validate({k: current[k] for k in Parameter.model_fields})
+        if decision.action == "correct":
+            updated = decision.replacement
+            if updated is None or (updated.key, updated.valid_from, updated.valid_through) != (
+                    original.key, original.valid_from, original.valid_through):
+                raise HTTPException(422, "修正须指向相同参数及期间")
+        elif decision.replacement is not None:
+            raise HTTPException(422, "只有修正操作可提供替代记录")
+        elif decision.action == "confirm":
+            updated = original.model_copy(update={"confirmation": "confirmed"})
+        else:
+            updated = Parameter(key=original.key, source="missing", valid_from=original.valid_from,
+                                valid_through=original.valid_through, confirmation="confirmed", evidence="店主撤销")
+        revision = save_parameter(conn, store, updated)
+    return {"record_id": revision, **updated.model_dump()}
+
+
 class ExperimentStatus(BaseModel):
     status: Literal["running", "stopped"]
 
