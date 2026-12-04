@@ -4,6 +4,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from backend.core.db import get_store, now_iso
+from backend.core.model import save_parameter
 
 
 class SessionUnavailable(ValueError):
@@ -21,6 +22,7 @@ class AgentSession:
     turns: list = field(default_factory=list)
     facts: dict = field(default_factory=dict)
     changes: dict = field(default_factory=dict)
+    parameters: list = field(default_factory=list)
 
     @property
     def scope(self):
@@ -33,7 +35,7 @@ class AgentSession:
             for (name, basis), data in sorted((self.facts | self.changes).items())
         ]
 
-    def commit(self, conn, user_text, summary):
+    def commit(self, conn, user_text, summary, evidence):
         turns = (self.turns + [{"role": "user", "content": user_text},
                                {"role": "assistant", "content": summary}])[-12:]
         with conn:
@@ -69,6 +71,11 @@ class AgentSession:
             if self.data_source != "merchant":
                 conn.execute("UPDATE agent_sessions SET model_json=? WHERE session_id=?",
                              (json.dumps(self.model()), self.session_id))
+            for parameter in self.parameters:
+                save_parameter(conn, store, parameter, self.session_id)
+            conn.execute("INSERT INTO agent_turn_evidence VALUES (?, ?, ?, ?, ?)",
+                         (uuid.uuid4().hex, self.session_id, self.snapshot_id,
+                          json.dumps(evidence, ensure_ascii=False), now_iso()))
 
 
 def load_session(conn: sqlite3.Connection, store: dict, owner_id: str, session_id: str | None):

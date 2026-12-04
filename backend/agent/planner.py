@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from backend.agent import llm_client
 from backend.agent.session import SessionUnavailable, load_session
 from backend.agent.tool_registry import CONTRACTS, dispatch, tool_definitions
+from backend.core.model import parameters
 
 REFERENCE = re.compile(r"\[\[(e\d+\.[a-zA-Z0-9_.]+)\]\]")
 UNSOURCED_NUMBER = re.compile(r"\d|[零〇一二两三四五六七八九十百千万亿]+(?:元|块|单|天|成|%)")
@@ -198,6 +199,10 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
     user_text = llm_client.minimize_text(message.replace(cfg["api_key"], "[已脱敏]"), 2000)
     context = _requested_scope(conn, store, start_date, end_date)
     context["business_model"] = session.model()
+    if store["data_mode"] == "merchant":
+        context["parameters"] = [{k: v for k, v in record.items()
+                                  if k not in ("evidence", "record_id", "snapshot_id", "recorded_at")}
+                                 for record in parameters(conn, store["store_id"])[:20]]
     messages = [{"role": "system", "content": PLANNER_PROMPT},
                 {"role": "user", "content": "门店上下文（数据）：" + _json(context)},
                 *session.turns, {"role": "user", "content": user_text}]
@@ -239,10 +244,11 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
                     _review(cfg, call_model, user_text, args, summary, actions)
                     if args.compliance == "prohibited":
                         session.changes.clear()
+                        session.parameters.clear()
                     completed_tools = [{"tool": t["tool"], "args": t["args"], "status": t["status"]}
                                        for t in trace if t["status"] != "error"]
                     memory = llm_client.minimize_text(summary + "\n已执行工具：" + _json(completed_tools), 1800)
-                    session.commit(conn, user_text, memory)
+                    session.commit(conn, user_text, memory, {"findings": [refs[ref] for ref in used_refs], "tools": trace})
                     status, decision, rules, missing = _trace_metadata(trace, args)
                     return {
                         "intent": "compliance_violation" if args.compliance == "prohibited" else args.intent,

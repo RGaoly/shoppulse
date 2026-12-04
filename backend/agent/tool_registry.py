@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.agent.llm_client import minimize_text
 from backend.core.finance import compute_dynamic_break_even, yuan_to_fen
 from backend.core.guardrails import evaluate_guardrails
+from backend.core.model import Parameter, parameters
 from backend.core.tools import (
     tool_get_campus_and_market_context,
     tool_get_channel_and_ops_breakdown,
@@ -91,6 +92,10 @@ class RememberFact(Args):
     source_quote: Annotated[str, Field(min_length=1, max_length=160)]
 
 
+class ModelUpdate(Args):
+    entries: Annotated[list[Parameter], Field(min_length=1, max_length=16)]
+
+
 class Action(Args):
     kind: Literal["investigate", "promotion", "advertising", "prohibited"]
     text: Annotated[str, Field(min_length=1, max_length=240)]
@@ -113,6 +118,7 @@ CONTRACTS = {
     "get_campus_and_market_context": (Dates, "只读取门店已导入的天气和商圈数据，不查询实时天气。"),
     "list_catalog": (Catalog, "取得当前门店的商品名、短期 SKU 引用、售价、成本与可售状态。"),
     "get_business_model": (Catalog, "读取本店对话已记录的事实与假设、来源状态及可引用的数值。"),
+    "record_merchant_parameters": (ModelUpdate, "记录有来源和适用周期的档案、SKU、小时观察、成本、渠道或待验证假设。用户陈述的 evidence 必须是本轮原文，不能自称已确认或实际账本。"),
     "simulate_bundle": (Bundle, "按给定 SKU、渠道费率、包材和优惠计算假设促销方案，不执行。"),
     "simulate_ads": (Ads, "以该店抖音核销贡献利润和指定预算算保本或假设广告场景，不执行。"),
     "simulate_store_break_even": (StoreBreakEven, "从已知经营模型或显式假设推算日保本线，不写入账本。"),
@@ -247,7 +253,31 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
             "sku_name": minimize_text(row["sku_name"], 80),
         } for alias, row in _catalog(conn, store).items()}})
     if name == "get_business_model":
-        return _result({"facts": session.model()})
+        records = parameters(conn, store["store_id"])[:40] if store["data_mode"] == "merchant" else []
+        records.extend(p.model_dump(exclude={"evidence"}) for p in session.parameters)
+        return _result({"facts": session.model(),
+                        "parameters": [{k: v for k, v in record.items()
+                                        if k not in ("evidence", "record_id", "snapshot_id", "recorded_at")}
+                                       for record in records]})
+    if name == "record_merchant_parameters":
+        if store["data_mode"] != "merchant":
+            raise ValueError("MERCHANT_MODE_REQUIRED")
+        if len(session.parameters) + len(args.entries) > 40:
+            raise ValueError("PARAMETER_LIMIT")
+        for entry in args.entries:
+            if entry.confirmation != "pending" or entry.source == "actual":
+                raise ValueError("OWNER_CONFIRMATION_REQUIRED")
+            if entry.source == "user_stated":
+                if not entry.evidence or entry.evidence not in user_text:
+                    raise ValueError("SOURCE_QUOTE_REQUIRED")
+                if type(entry.value) in (int, float):
+                    values = {Decimal(n) for n in re.findall(r"-?\d+(?:\.\d+)?", entry.evidence)}
+                    if Decimal(str(entry.value)) not in values:
+                        raise ValueError("SOURCE_VALUE_REQUIRED")
+                elif isinstance(entry.value, str) and entry.value not in entry.evidence:
+                    raise ValueError("SOURCE_VALUE_REQUIRED")
+        session.parameters.extend(args.entries)
+        return _result({"entries": [entry.model_dump(exclude={"evidence"}) for entry in args.entries]})
     if name == "remember_business_fact":
         return _remember(session, args, user_text)
     if name == "simulate_store_break_even":

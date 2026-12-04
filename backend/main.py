@@ -31,6 +31,7 @@ from backend.agent.llm_client import (
     test_llm_connection,
 )
 from backend.agent.orchestrator import run_agent_turn, run_offline_turn
+from backend.core.model import Parameter, parameters, save_parameter
 from backend.core.db import (
     ROOT_DIR,
     bump_snapshot,
@@ -471,6 +472,39 @@ def api_purge_merchant(request: Request, store_id: str, conn=Depends(database)):
         raise HTTPException(status_code=400, detail="Cannot purge sandbox store")
     deleted = purge_store_data(conn, store_id)
     return {"status": "ok", "deleted": deleted}
+
+
+@app.post("/api/merchant")
+def create_merchant(request: Request, response: Response, conn=Depends(database)):
+    secret = request.cookies.get("shop_session") or secrets.token_urlsafe(32)
+    store_id = merchant_id(secret)
+    if not get_store(conn, store_id, "merchant"):
+        upsert_store_from_csv(conn, store_id, "merchant", "store_name,active_channels\n自有门店,offline\n")
+    response.set_cookie("shop_session", secret, httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https", max_age=31536000)
+    return {"store_id": store_id, "data_mode": "merchant"}
+
+
+def require_merchant(request, conn, store_id):
+    check_access(request, store_id)
+    store = get_store(conn, store_id, "merchant")
+    if not store:
+        raise HTTPException(404, "未找到真实商户门店")
+    return store
+
+
+@app.get("/api/merchant/{store_id}/model")
+def get_merchant_model(request: Request, store_id: str, history: bool = False, conn=Depends(database)):
+    require_merchant(request, conn, store_id)
+    return {"parameters": parameters(conn, store_id, history)}
+
+
+@app.post("/api/merchant/{store_id}/model")
+def update_merchant_model(request: Request, store_id: str, param: Parameter, conn=Depends(database)):
+    with conn:
+        store = require_merchant(request, conn, store_id)
+        record_id = save_parameter(conn, store, param)
+    return {"record_id": record_id, **param.model_dump()}
 
 
 @app.get("/api/templates/{filename}")
