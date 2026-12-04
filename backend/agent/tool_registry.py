@@ -115,6 +115,7 @@ class RememberFact(Args):
 
 
 class ModelUpdate(Args):
+    return_receipt: bool = Field(False, description="纯录入请求且本批覆盖全部资料时选 true。校验后直接提交待确认记录并返回服务端回执。还需计算、解释或规划时选 false。")
     entries: Annotated[list[Parameter], Field(min_length=1, max_length=16)]
 
 

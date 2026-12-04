@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from backend.agent import llm_client
 from backend.agent.session import SessionUnavailable, load_session
-from backend.agent.tool_registry import CONTRACTS, ParameterSourceError, dispatch, outbound_parameters, tool_definitions
+from backend.agent.tool_registry import CONTRACTS, Finish, ParameterSourceError, dispatch, outbound_parameters, tool_definitions
 from backend.core.db import now_iso
 from backend.core.model import parameters
 
@@ -146,7 +146,7 @@ def _finish(args, refs, observations):
             rendered, _ = _render("[[" + ref + "]]", refs)
             summary += f"\n{label}：{rendered}"
             used.append(ref)
-    if args.status == "completed" and not used and any(refs) and args.compliance != "prohibited":
+    if args.status == "completed" and not used and any(refs) and args.compliance != "prohibited" and args.presentation != "receipt":
         raise ValueError("EXPECTED_GROUNDED_FINDINGS")
     actions = []
     for action in args.actions:
@@ -294,6 +294,51 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
         latency_ms += response.get("latency_ms", 0)
         return response
 
+    def complete(args, event):
+        receipt = args.presentation == "receipt"
+        if receipt:
+            safe_tools = {"record_merchant_parameters", "get_business_model"}
+            if not trace or args.actions or args.compliance != "allowed" or session.strategies or any(
+                t["tool"] not in safe_tools or t["status"] != "ok" for t in trace
+            ):
+                raise ValueError("RECEIPT_REQUIRES_MODEL_RECORDS")
+            args.summary = "已读取本店经营模型。" if not session.parameters else "已保存为待确认经营参数。"
+        summary, used_refs, actions = _finish(args, refs, observations)
+        if any(p.key.startswith("hourly.") for p in session.parameters):
+            summary += "\n时段汇总不能识别同一人是否经历多个环节，人次之比不能当作逐人追踪转化率。"
+        event["evidence"] = "valid"
+        if receipt:
+            event["review"] = "deterministic_receipt"
+        else:
+            _review(cfg, call_model, user_text, args, summary, actions, session.strategies, trace)
+            event["review"] = "passed"
+        if args.compliance == "prohibited":
+            session.changes.clear()
+            session.parameters.clear()
+            session.strategies.clear()
+        completed_tools = [{"tool": t["tool"], "status": t["status"],
+                            "args": {k: v for k, v in t["args"].items()
+                                     if k in {"channel", "start_date", "end_date", "dimension"}}}
+                           for t in trace if t["status"] != "error"]
+        memory = llm_client.minimize_text(summary + "\n已执行工具：" + _json(completed_tools), 1800)
+        evidence_tools = [{k: t[k] for k in ("tool", "evidence_id", "status", "error_code")} for t in trace]
+        session.commit(conn, user_text, memory, {"findings": [refs[ref] for ref in used_refs],
+                                                 "tools": evidence_tools, "agent_trace": agent_trace})
+        agent_trace.append({"stage": "transaction", "status": "committed"})
+        status, decision, rules, missing = _trace_metadata(trace, args)
+        return {
+            "intent": "compliance_violation" if args.compliance == "prohibited" else args.intent,
+            "diagnosis_status": status, "decision": decision, "summary": summary,
+            "findings": [refs[ref] for ref in used_refs], "rule_hits": rules, "actions": actions,
+            "missing_fields": missing, "data_mode": store["data_mode"],
+            "snapshot_id": store["snapshot_id"], "session_id": session.session_id,
+            "agent_trace": agent_trace, "tool_trace": trace, "recommended_bundles": [],
+            "ads_card": next((t["result_preview"] for t in reversed(trace)
+                              if t["tool"] == "simulate_ads"), None),
+            "llm_meta": {"used": True, "mode": "agent", "provider": cfg["provider"],
+                         "model": cfg["model"], "latency_ms": latency_ms, "request_ids": request_ids},
+        }
+
     record_aliases = {}
     previous_error = None
     attempted_tools = 0
@@ -324,49 +369,7 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                 if name == "finish_turn":
                     if len(calls) != 1:
                         raise ValueError("FINISH_MUST_BE_SOLE_CALL")
-                    receipt = args.presentation == "receipt"
-                    if receipt:
-                        safe_tools = {"record_merchant_parameters", "get_business_model"}
-                        if not trace or args.actions or args.compliance != "allowed" or session.strategies or any(
-                            t["tool"] not in safe_tools or t["status"] != "ok" for t in trace
-                        ):
-                            raise ValueError("RECEIPT_REQUIRES_MODEL_RECORDS")
-                        args.summary = "已读取本店经营模型。" if not session.parameters else "已保存为待确认经营参数。"
-                    summary, used_refs, actions = _finish(args, refs, observations)
-                    if any(p.key.startswith("hourly.") for p in session.parameters):
-                        summary += "\n时段汇总不能识别同一人是否经历多个环节，人次之比不能当作逐人追踪转化率。"
-                    event["evidence"] = "valid"
-                    if receipt:
-                        event["review"] = "deterministic_receipt"
-                    else:
-                        _review(cfg, call_model, user_text, args, summary, actions, session.strategies, trace)
-                        event["review"] = "passed"
-                    if args.compliance == "prohibited":
-                        session.changes.clear()
-                        session.parameters.clear()
-                        session.strategies.clear()
-                    completed_tools = [{"tool": t["tool"], "status": t["status"],
-                                        "args": {k: v for k, v in t["args"].items()
-                                                 if k in {"channel", "start_date", "end_date", "dimension"}}}
-                                       for t in trace if t["status"] != "error"]
-                    memory = llm_client.minimize_text(summary + "\n已执行工具：" + _json(completed_tools), 1800)
-                    evidence_tools = [{k: t[k] for k in ("tool", "evidence_id", "status", "error_code")} for t in trace]
-                    session.commit(conn, user_text, memory, {"findings": [refs[ref] for ref in used_refs],
-                                                             "tools": evidence_tools, "agent_trace": agent_trace})
-                    agent_trace.append({"stage": "transaction", "status": "committed"})
-                    status, decision, rules, missing = _trace_metadata(trace, args)
-                    return {
-                        "intent": "compliance_violation" if args.compliance == "prohibited" else args.intent,
-                        "diagnosis_status": status, "decision": decision, "summary": summary,
-                        "findings": [refs[ref] for ref in used_refs], "rule_hits": rules, "actions": actions,
-                        "missing_fields": missing, "data_mode": store["data_mode"],
-                        "snapshot_id": store["snapshot_id"], "session_id": session.session_id,
-                        "agent_trace": agent_trace, "tool_trace": trace, "recommended_bundles": [],
-                        "ads_card": next((t["result_preview"] for t in reversed(trace)
-                                          if t["tool"] == "simulate_ads"), None),
-                        "llm_meta": {"used": True, "mode": "agent", "provider": cfg["provider"],
-                                     "model": cfg["model"], "latency_ms": latency_ms, "request_ids": request_ids},
-                    }
+                    return complete(args, event)
                 if name == "simulate_strategy":
                     args.evidence_ids = [record_aliases.get(key, key) for key in args.evidence_ids]
                 result = dispatch(conn, store, session, name, args, user_text, faults)
@@ -384,6 +387,16 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                                  "evidence_type": _number_basis(name, metric, facts),
                                  "evidence_id": ref, "period": date_args}
                 tool_result = {**item, "number_refs": numeric}
+                if (name == "record_merchant_parameters" and args.return_receipt and len(calls) == 1
+                        and all(t["tool"] in {"record_merchant_parameters", "get_business_model"}
+                                and t["status"] == "ok" for t in trace)):
+                    event.update(status="ok", error=None)
+                    receipt_event = {"stage": "finish", "origin": "validated_batch_receipt"}
+                    agent_trace.append(receipt_event)
+                    receipt_refs = [key for key in numeric if key.endswith(".value")]
+                    finish = Finish(intent="business_advice", status="completed", compliance="allowed",
+                                    presentation="receipt", summary="已保存为待确认经营参数。", result_refs=receipt_refs[:16])
+                    return complete(finish, receipt_event)
                 if name == "get_business_model" and result["status"] == "ok":
                     rows = []
                     aliases_by_id = {value: key for key, value in record_aliases.items()}
