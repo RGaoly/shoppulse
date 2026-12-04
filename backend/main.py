@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import secrets
 import hashlib
@@ -509,6 +510,16 @@ def update_merchant_model(request: Request, store_id: str, param: Parameter, con
         store = require_merchant(request, conn, store_id)
         record_id = save_parameter(conn, store, param)
     return {"record_id": record_id, **param.model_dump()}
+
+
+@app.get("/api/merchant/{store_id}/model/drafts")
+def get_parameter_drafts(request: Request, store_id: str, conn=Depends(database)):
+    store = require_merchant(request, conn, store_id)
+    rows = conn.execute("SELECT draft_id, payload, created_at FROM merchant_parameter_drafts "
+                        "WHERE store_id=? AND owner_id=? AND snapshot_id=? ORDER BY created_at DESC",
+                        (store_id, merchant_id(request.cookies.get("shop_session")), store["snapshot_id"]))
+    return {"drafts": [{"draft_id": row["draft_id"], "entries": json.loads(row["payload"]),
+                        "created_at": row["created_at"]} for row in rows]}
 
 
 class ParameterDecision(BaseModel):

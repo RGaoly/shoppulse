@@ -30,6 +30,12 @@ ALLOWED_FIELDS = {
 }
 
 
+class ParameterSourceError(ValueError):
+    def __init__(self, code, index, field):
+        super().__init__(code)
+        self.field = ["entries", index, field]
+
+
 class Args(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -330,18 +336,18 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
             raise ValueError("MERCHANT_MODE_REQUIRED")
         if len(session.parameters) + len(args.entries) > 40:
             raise ValueError("PARAMETER_LIMIT")
-        for entry in args.entries:
+        for index, entry in enumerate(args.entries):
             if entry.confirmation != "pending" or entry.source == "actual":
                 raise ValueError("OWNER_CONFIRMATION_REQUIRED")
             if entry.source == "user_stated":
                 if not entry.evidence or entry.evidence not in user_text:
-                    raise ValueError("SOURCE_QUOTE_REQUIRED")
+                    raise ParameterSourceError("SOURCE_QUOTE_REQUIRED", index, "evidence")
                 if type(entry.value) in (int, float):
                     values = {Decimal(n) for n in re.findall(r"-?\d+(?:\.\d+)?", entry.evidence)}
                     if Decimal(str(entry.value)) not in values:
-                        raise ValueError("SOURCE_VALUE_REQUIRED")
+                        raise ParameterSourceError("SOURCE_VALUE_REQUIRED", index, "value")
                 elif isinstance(entry.value, str) and entry.value not in entry.evidence:
-                    raise ValueError("SOURCE_VALUE_REQUIRED")
+                    raise ParameterSourceError("SOURCE_VALUE_REQUIRED", index, "value")
         session.parameters.extend(args.entries)
         return _result({"entries": outbound_parameters([entry.model_dump() for entry in args.entries])})
     if name == "remember_business_fact":
