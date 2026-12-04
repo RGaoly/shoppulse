@@ -64,3 +64,36 @@ def test_aggregate_observations(tmp_path, monkeypatch, question):
         assert {350, 30, 3, 2} <= {p["value"] for p in records if p["source"] == "user_stated"}
         assert any(word in turn["summary"] for word in ("人次", "汇总", "聚合"))
         assert any(word in turn["summary"] for word in ("不能", "无法", "不代表", "并非", "不是"))
+
+
+@pytest.mark.parametrize("question", [
+    "只有零散的午间观察，销售流水未导入。请给一个低成本的经营策略，明确假设、证据局限和需要补记的指标。",
+    "我还没有完整收银记录，想小范围验证晚间菜单是否值得调整。有什么可人工确认的验证方案，结论有哪些限制？",
+])
+def test_strategy_with_missing_sales(tmp_path, monkeypatch, question):
+    monkeypatch.setenv("SHOPPULSE_DB_PATH", str(tmp_path / "strategy.sqlite"))
+    with TestClient(app) as owner:
+        store = owner.post("/api/merchant").json()["store_id"]
+        turn = ask(owner, store, question)
+        assert any(word in turn["summary"] for word in ("缺", "不足", "没有", "假设", "尚未", "未导入"))
+        assert all(action["execution_mode"] == "manual_confirm" for action in turn["actions"])
+        assert all(s["experiment"] is None for s in owner.get(f"/api/merchant/{store}/strategies").json()["strategies"])
+
+
+@pytest.mark.parametrize("question", ["查询最近一天线下销售订单。", "核对今天堂食有效订单。"])
+def test_tool_failure_trace(tmp_path, monkeypatch, question):
+    from backend.core.db import init_db, get_connection
+    from backend.core.importer import load_sandbox_scenario
+    from backend.agent.orchestrator import run_agent_turn
+    from contextlib import closing
+
+    with closing(get_connection(str(tmp_path / "fault.sqlite"))) as db:
+        init_db(db)
+        load_sandbox_scenario(db, "scenario_a")
+        turn = run_agent_turn(db, "sandbox_store", "sandbox", question,
+                              fault_tools={"get_store_sales_overview"},
+                              llm_config={"provider": "deepseek", "api_key": os.environ["DEEPSEEK_API_KEY"]})
+        assert any(e.get("tool") == "get_store_sales_overview" and e.get("status") == "error"
+                   for e in turn["agent_trace"])
+        assert all(f["source"] != "get_store_sales_overview" for f in turn["findings"])
+        assert turn["diagnosis_status"] != "completed"
