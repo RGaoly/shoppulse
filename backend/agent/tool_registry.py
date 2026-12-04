@@ -93,6 +93,7 @@ class Ads(Dates):
 
 
 class StoreBreakEven(Args):
+    contribution_margin_rate: Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)] | None = Field(None, description="已扣全部变动成本及费用的综合贡献利润率，不与毛利及费用率重复使用")
     gross_margin_rate: Ratio | None = Field(None, description="扣商品变动成本后毛利率，尚未扣额外变动费用")
     additional_variable_fee_rate: Ratio | None = Field(None, description="未计入商品成本的变动费用占营业额比例")
     avg_contribution_profit_yuan: SignedMoney | None = None
@@ -231,15 +232,20 @@ def _break_even(store, session, args):
         explicit = getattr(args, name)
         values[name] = explicit if explicit is not None else model.get(name, default)
         basis[name] = "scenario_input" if explicit is not None else "merchant_stated" if name in model else "store_profile"
-    if args.gross_margin_rate is not None or args.additional_variable_fee_rate is not None:
-        for name in ("gross_margin_rate", "additional_variable_fee_rate"):
+    has_components = args.gross_margin_rate is not None or args.additional_variable_fee_rate is not None
+    if has_components or args.contribution_margin_rate is not None:
+        if has_components and args.contribution_margin_rate is not None:
+            raise ValueError("AMBIGUOUS_CONTRIBUTION_MARGIN")
+        rate_fields = ("gross_margin_rate", "additional_variable_fee_rate") if has_components else ("contribution_margin_rate",)
+        for name in rate_fields:
             values[name] = getattr(args, name)
             basis[name] = "scenario_input"
         missing = [name for name, value in values.items() if value is None and name != "avg_contribution_profit_yuan"]
         result = {"scenario_inputs": values, "input_basis": basis, "daily_break_even_revenue_fen": None}
         if missing:
             return _result(result, missing=missing)
-        margin = Decimal(str(args.gross_margin_rate)) - Decimal(str(args.additional_variable_fee_rate))
+        margin = (Decimal(str(args.gross_margin_rate)) - Decimal(str(args.additional_variable_fee_rate))
+                  if has_components else Decimal(str(args.contribution_margin_rate)))
         result["contribution_margin_rate"] = float(margin)
         if margin <= 0:
             return _result(result, warnings=["NONPOSITIVE_CONTRIBUTION_MARGIN"])
