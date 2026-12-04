@@ -2,6 +2,7 @@ import json
 import re
 import time
 import uuid
+from difflib import get_close_matches
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -134,7 +135,9 @@ def _requested_scope(conn, store, start_date, end_date):
 
 def _finish(args, refs, observations):
     summary, used = _render(args.summary, refs)
-    for ref in dict.fromkeys(args.result_refs):
+    for selection in dict.fromkeys(args.result_refs):
+        wrapped = REFERENCE.fullmatch(selection)
+        ref = wrapped[1] if wrapped else selection
         if ref not in refs:
             raise ValueError("UNKNOWN_EVIDENCE_REFERENCE")
         if ref not in used:
@@ -421,6 +424,18 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                         locations.append({"field": field, "offset": match.start(),
                                           "fragment": template[max(0, match.start()-5):match.end()+5]})
                 tool_result.update(locations=locations[:32], correction="删除标记位置的裸数字（含日期、中文数量词）或换成本轮 number_refs 中的 [[键]]。保留其他已正确引用的指标。")
+            if name == "finish_turn" and tool_result.get("error_code") == "UNKNOWN_EVIDENCE_REFERENCE":
+                selected = set(REFERENCE.findall(args.summary))
+                for action in args.actions:
+                    selected.update(REFERENCE.findall(action.text))
+                for ref in args.result_refs:
+                    wrapped = REFERENCE.fullmatch(ref)
+                    selected.add(wrapped[1] if wrapped else ref)
+                tool_result["invalid_refs"] = [
+                    {"reference": ref, "available_similar_keys": get_close_matches(ref, refs, n=4)}
+                    for ref in sorted(selected - refs.keys())[:16]
+                ]
+                tool_result["correction"] = "只可引用工具实际返回的键。逐项核对字段含义；没有对应证据时删去该项或查询所需指标。"
             if tool_result.get("error_code") == "UNKNOWN_MERCHANT_EVIDENCE":
                 tool_result.update(allowed_evidence=list(record_aliases), correction="用本轮经营模型返回的 record_id，缺少时先读取对应参数。")
             if tool_result.get("error_code") == "UNKNOWN_ACTION_EVIDENCE":
