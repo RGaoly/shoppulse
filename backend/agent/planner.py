@@ -344,10 +344,14 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                         session.changes.clear()
                         session.parameters.clear()
                         session.strategies.clear()
-                    completed_tools = [{"tool": t["tool"], "args": t["args"], "status": t["status"]}
+                    completed_tools = [{"tool": t["tool"], "status": t["status"],
+                                        "args": {k: v for k, v in t["args"].items()
+                                                 if k in {"channel", "start_date", "end_date", "dimension"}}}
                                        for t in trace if t["status"] != "error"]
                     memory = llm_client.minimize_text(summary + "\n已执行工具：" + _json(completed_tools), 1800)
-                    session.commit(conn, user_text, memory, {"findings": [refs[ref] for ref in used_refs], "tools": trace})
+                    evidence_tools = [{k: t[k] for k in ("tool", "evidence_id", "status", "error_code")} for t in trace]
+                    session.commit(conn, user_text, memory, {"findings": [refs[ref] for ref in used_refs],
+                                                             "tools": evidence_tools, "agent_trace": agent_trace})
                     agent_trace.append({"stage": "transaction", "status": "committed"})
                     status, decision, rules, missing = _trace_metadata(trace, args)
                     return {

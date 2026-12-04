@@ -470,6 +470,13 @@ function sendPrompt(text) {
       });
       row.append(node('span',a.title),btn); box.append(row);
     }
+    if (d.agent_trace?.length) {
+      const diagnostics = node('details');
+      const reason = d.llm_meta?.fallback_reason;
+      diagnostics.append(node('summary', reason ? '执行未完成 · ' + reason : '查看执行轨迹'),
+        node('pre', JSON.stringify(d.agent_trace, null, 2)));
+      box.append(diagnostics);
+    }
     const trace=node('details',null,'lab-only');
     trace.append(node('summary','工具执行记录与决策依据'),node('pre',JSON.stringify(d.tool_trace,null,2)));
     box.append(trace);
