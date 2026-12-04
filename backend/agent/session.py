@@ -4,6 +4,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from backend.core.db import get_store, now_iso
+from backend.core.experiments import save_strategy
 from backend.core.model import save_parameter
 
 
@@ -23,6 +24,7 @@ class AgentSession:
     facts: dict = field(default_factory=dict)
     changes: dict = field(default_factory=dict)
     parameters: list = field(default_factory=list)
+    strategies: list = field(default_factory=list)
 
     @property
     def scope(self):
@@ -73,6 +75,8 @@ class AgentSession:
                              (json.dumps(self.model()), self.session_id))
             for parameter in self.parameters:
                 save_parameter(conn, store, parameter, self.session_id)
+            for strategy in self.strategies:
+                save_strategy(conn, store, strategy)
             conn.execute("INSERT INTO agent_turn_evidence VALUES (?, ?, ?, ?, ?)",
                          (uuid.uuid4().hex, self.session_id, self.snapshot_id,
                           json.dumps(evidence, ensure_ascii=False), now_iso()))

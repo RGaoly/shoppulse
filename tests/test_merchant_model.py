@@ -26,7 +26,7 @@ def test_model_revision_and_owner_isolation(tmp_path, monkeypatch):
 def test_model_migration_can_roll_back_on_an_empty_copy():
     with closing(get_connection(":memory:")) as conn:
         init_db(conn)
-        assert conn.execute("SELECT version FROM schema_migrations").fetchone()[0] == 3
+        assert 3 in {row[0] for row in conn.execute("SELECT version FROM schema_migrations")}
         migrate_db(conn, target=0)
         assert conn.execute("SELECT name FROM sqlite_master WHERE name='merchant_model_revisions'").fetchone() is None
         assert conn.execute("SELECT COUNT(*) FROM stores").fetchone()[0] == 0

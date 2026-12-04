@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.agent.llm_client import minimize_text
+from backend.core.experiments import Strategy, list_strategies, make_strategy, validate_evidence
 from backend.core.finance import compute_dynamic_break_even, yuan_to_fen
 from backend.core.guardrails import evaluate_guardrails
 from backend.core.model import Parameter, parameters
@@ -119,6 +120,8 @@ CONTRACTS = {
     "list_catalog": (Catalog, "取得当前门店的商品名、短期 SKU 引用、售价、成本与可售状态。"),
     "get_business_model": (Catalog, "读取本店对话已记录的事实与假设、来源状态及可引用的数值。"),
     "record_merchant_parameters": (ModelUpdate, "记录有来源和适用周期的档案、SKU、小时观察、成本、渠道或待验证假设。用户陈述的 evidence 必须是本轮原文，不能自称已确认或实际账本。"),
+    "simulate_strategy": (Strategy, "根据同等时段的基线与预测总订单、扣优惠后收入、变动成本和额外预算（分）算增量利润并保存候选。须引用本店已保存的参数 record_id；预测是假设。单个观测窗口不能代表全天；阐明限制。不能确认、执行或录入实际值。"),
+    "review_experiments": (Catalog, "读取本店手工实验和已经录入的实际反馈、利润误差及成本/支出偏差，不能修改实验。"),
     "simulate_bundle": (Bundle, "按给定 SKU、渠道费率、包材和优惠计算假设促销方案，不执行。"),
     "simulate_ads": (Ads, "以该店抖音核销贡献利润和指定预算算保本或假设广告场景，不执行。"),
     "simulate_store_break_even": (StoreBreakEven, "从已知经营模型或显式假设推算日保本线，不写入账本。"),
@@ -257,8 +260,22 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
         records.extend(p.model_dump(exclude={"evidence"}) for p in session.parameters)
         return _result({"facts": session.model(),
                         "parameters": [{k: v for k, v in record.items()
-                                        if k not in ("evidence", "record_id", "snapshot_id", "recorded_at")}
+                                        if k not in ("evidence", "snapshot_id", "recorded_at")}
                                        for record in records]})
+    if name in ("simulate_strategy", "review_experiments"):
+        if store["data_mode"] != "merchant":
+            raise ValueError("MERCHANT_MODE_REQUIRED")
+        if name == "review_experiments":
+            strategies = list_strategies(conn, store["store_id"])[:8]
+            for strategy in strategies:
+                evaluation = (strategy["experiment"] or {}).get("evaluation")
+                if evaluation:
+                    evaluation.pop("feedback", None)
+            return _result({"strategies": strategies})
+        candidate = make_strategy(args)
+        validate_evidence(conn, store, candidate)
+        session.strategies.append(candidate)
+        return _result(candidate)
     if name == "record_merchant_parameters":
         if store["data_mode"] != "merchant":
             raise ValueError("MERCHANT_MODE_REQUIRED")

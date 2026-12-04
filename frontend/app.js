@@ -135,7 +135,7 @@ function number(id, min=0, max=1e9, optional=false, integer=false) {
 }
 async function api(path, options) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), path === '/api/chat' ? 65000 : 30000);
   try {
     const r = await fetch(path, {...options,signal:controller.signal,cache:'no-store'});
     let d;
@@ -190,6 +190,7 @@ async function dashboard(target=current) {
   }
   current = target;
   snapshot = d.store.snapshot_id;
+  await refreshStrategies();
   const s = d.sales.data;
   $('storeTitle').textContent = d.store.store_name;
   $('modeBadge').textContent = target.data_mode.toUpperCase();
@@ -254,6 +255,72 @@ function applyPatch() {
   });
 }
 function ruleLine(r) { return node('div',r.rule_id+' '+r.status+' · '+r.message); }
+function openMerchantWorkspace() {
+  return perform(async () => {
+    const store = await post('/api/merchant', {});
+    const today = new Date().toISOString().slice(0,10);
+    merchant = {...store, start_date: merchant?.start_date || today, end_date: merchant?.end_date || today};
+    localStorage.setItem('shoppulse_import', JSON.stringify(merchant));
+    await dashboard(merchant);
+  });
+}
+async function refreshStrategies() {
+  const list = $('strategyList');
+  list.replaceChildren();
+  if (current.data_mode !== 'merchant') return;
+  const path = '/api/merchant/' + current.store_id;
+  const {strategies} = await api(path + '/strategies');
+  for (const strategy of strategies) {
+    const exp = strategy.experiment;
+    const card = node('div',null,'card-box');
+    card.append(node('strong', strategy.title),node('p',strategy.hypothesis+' · '+strategy.conditions),
+      node('p','预测增量利润 '+money(strategy.predicted_incremental_profit_fen)+' · 预算 '+money(strategy.budget_fen)));
+    if (strategy.baseline_quality === 'limited_sample') card.append(node('p','单个样本不能代表全天经营表现；仅可作为待验证基线。'));
+    if (exp) card.append(node('p',exp.status+' · '+exp.start+' 至 '+exp.end+' · '+exp.comparable_window));
+    if (exp?.evaluation) {
+      card.append(node('p','实际增量 '+money(exp.evaluation.actual_incremental_profit_fen)+' · 预测偏差 '+money(exp.evaluation.prediction_error_fen)),
+        node('p',exp.evaluation.feedback+' · '+exp.evaluation.next_decision));
+    }
+    const button = (label, operation) => {
+      const b = node('button',label,'btn sm');
+      b.onclick = () => perform(async () => { await operation(); await refreshStrategies(); });
+      card.append(b);
+    };
+    if (!exp && strategy.predicted_incremental_profit_fen > 0) {
+      button('确认手工实验', async () => {
+        const dates = prompt('开始日、结束日、可比时段（例如 2026-07-01,2026-07-07,16:00-17:00）');
+        if (!dates) return;
+        const [start,end,comparable_window] = dates.split(',').map(x=>x.trim());
+        const stop_conditions = prompt('提前终止条件');
+        if (!stop_conditions) return;
+        await post(path+'/strategies/'+strategy.strategy_id+'/confirm',
+          {start,end,comparable_window,stop_conditions,target_incremental_profit_fen:strategy.predicted_incremental_profit_fen});
+      });
+    } else if (exp?.status === 'confirmed') {
+      button('标记已手工开始', () => post(path+'/experiments/'+exp.experiment_id,{status:'running'},'PATCH'));
+    } else if (exp?.status === 'running') {
+      button('录入结果', async () => {
+        const input = prompt('实际订单数、净收入(元)、变动成本(元)、额外支出(元)，逗号分隔');
+        if (!input) return;
+        const values = input.split(',').map(s=>s.trim());
+        const [orders,revenue,cost,spend] = values.map(Number);
+        if (values.length !== 4 || values.some(s=>!s) || !Number.isInteger(orders) ||
+            [orders,revenue,cost,spend].some(n=>!Number.isFinite(n)||n<0)) throw Error('实际结果无效');
+        const feedback = prompt('店主反馈');
+        if (!feedback) return;
+        const next_decision = prompt('后续：iterate（调整）/stop（停止）/repeat（重复）/insufficient_evidence（证据不足）');
+        if (!next_decision) return;
+        await post(path+'/experiments/'+exp.experiment_id+'/results',
+          {totals:{orders,net_revenue_fen:Math.round(revenue*100),variable_cost_fen:Math.round(cost*100)},
+           actual_spend_fen:Math.round(spend*100),feedback,next_decision});
+      });
+    }
+    if (exp && ['confirmed','running'].includes(exp.status)) {
+      button('停止', () => post(path+'/experiments/'+exp.experiment_id,{status:'stopped'},'PATCH'));
+    }
+    list.append(card);
+  }
+}
 function sendPrompt(text) {
   const msg=text || $('chatInput').value.trim();
   if (!msg || busy) return;
@@ -264,6 +331,7 @@ function sendPrompt(text) {
     const d=await post('/api/chat',payload);
     $('chatInput').value='';
     if (d.session_id) agentSessionId = d.session_id;
+    await refreshStrategies();
     const box=node('div',null,'msg ai');
     const metaTag = d.llm_meta?.used ? (' · AI ' + d.llm_meta.model + ' (' + d.llm_meta.latency_ms + 'ms)') : (d.llm_meta?.mode === 'degraded' ? ' · 降级（非 AI 诊断）' : '');
     box.append(node('strong',d.decision.toUpperCase()+' · '+d.intent),node('div','快照 '+d.snapshot_id+metaTag),node('p',d.summary.replace(/\*\*/g,'')));

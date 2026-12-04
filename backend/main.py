@@ -31,6 +31,7 @@ from backend.agent.llm_client import (
     test_llm_connection,
 )
 from backend.agent.orchestrator import run_agent_turn, run_offline_turn
+from backend.core import experiments
 from backend.core.model import Parameter, parameters, save_parameter
 from backend.core.db import (
     ROOT_DIR,
@@ -505,6 +506,52 @@ def update_merchant_model(request: Request, store_id: str, param: Parameter, con
         store = require_merchant(request, conn, store_id)
         record_id = save_parameter(conn, store, param)
     return {"record_id": record_id, **param.model_dump()}
+
+
+class ExperimentStatus(BaseModel):
+    status: Literal["running", "stopped"]
+
+
+@app.get("/api/merchant/{store_id}/strategies")
+def get_strategies(request: Request, store_id: str, conn=Depends(database)):
+    require_merchant(request, conn, store_id)
+    return {"strategies": experiments.list_strategies(conn, store_id)}
+
+
+def strategy_mutation(request, conn, store_id, operation):
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            return operation(require_merchant(request, conn, store_id))
+    except ValueError as exc:
+        code = str(exc)
+        raise HTTPException(404 if code.endswith("NOT_FOUND") else 409, code) from exc
+
+
+@app.post("/api/merchant/{store_id}/strategies")
+def create_strategy(request: Request, store_id: str, req: experiments.Strategy, conn=Depends(database)):
+    def save(store):
+        candidate = experiments.make_strategy(req)
+        experiments.save_strategy(conn, store, candidate)
+        return candidate
+
+    return strategy_mutation(request, conn, store_id, save)
+
+
+@app.post("/api/merchant/{store_id}/strategies/{strategy_id}/confirm")
+def confirm_strategy(request: Request, store_id: str, strategy_id: str, req: experiments.Experiment,
+                     conn=Depends(database)):
+    return strategy_mutation(request, conn, store_id, lambda store: experiments.confirm(conn, store, strategy_id, req))
+
+
+@app.patch("/api/merchant/{store_id}/experiments/{eid}")
+def update_experiment(request: Request, store_id: str, eid: str, req: ExperimentStatus, conn=Depends(database)):
+    return strategy_mutation(request, conn, store_id, lambda _: experiments.set_status(conn, store_id, eid, req.status))
+
+
+@app.post("/api/merchant/{store_id}/experiments/{eid}/results")
+def record_experiment_results(request: Request, store_id: str, eid: str, req: experiments.Actuals, conn=Depends(database)):
+    return strategy_mutation(request, conn, store_id, lambda store: experiments.record_actuals(conn, store, eid, req))
 
 
 @app.get("/api/templates/{filename}")

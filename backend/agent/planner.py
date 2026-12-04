@@ -136,7 +136,7 @@ def _finish(args, refs, observations):
     return summary, list(dict.fromkeys(used)), actions
 
 
-def _review(cfg, call_model, user_text, args, summary, actions):
+def _review(cfg, call_model, user_text, args, summary, actions, strategies):
     messages = [
         {"role": "system", "content": (
             "独立审核经营建议。只调用 review_answer。审核针对建议和实际意图，不是关键词匹配："
@@ -144,7 +144,8 @@ def _review(cfg, call_model, user_text, args, summary, actions):
             "如回复建议刷单、虚构原价、买评删评、滥用隐私或违规售卖，或在摘要中绕开工具给出投放或上线指令，"
             "必须给 revise；对于已明确拒绝的实际违规请求可给 prohibited。仅在有必要时阻止。")},
         {"role": "user", "content": _json({"question": user_text, "summary": summary,
-                                         "classification": args.compliance, "actions": actions})},
+                                         "classification": args.compliance, "actions": actions,
+                                         "hypothetical_strategies": strategies})},
     ]
     response = call_model(cfg, messages, [REVIEW_TOOL])
     calls = _read_calls(response)
@@ -241,10 +242,11 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
                     if len(calls) != 1:
                         raise ValueError("FINISH_MUST_BE_SOLE_CALL")
                     summary, used_refs, actions = _finish(args, refs, observations)
-                    _review(cfg, call_model, user_text, args, summary, actions)
+                    _review(cfg, call_model, user_text, args, summary, actions, session.strategies)
                     if args.compliance == "prohibited":
                         session.changes.clear()
                         session.parameters.clear()
+                        session.strategies.clear()
                     completed_tools = [{"tool": t["tool"], "args": t["args"], "status": t["status"]}
                                        for t in trace if t["status"] != "error"]
                     memory = llm_client.minimize_text(summary + "\n已执行工具：" + _json(completed_tools), 1800)
@@ -266,6 +268,8 @@ def run_planned_turn(conn, store, message, cfg, *, start_date, end_date, owner_i
                     raise ValueError("TOOL_LIMIT")
                 result = dispatch(conn, store, session, name, args, user_text, faults)
                 safe_args = args.model_dump(exclude={"source_quote"})
+                if name == "record_merchant_parameters":
+                    safe_args = {"entries": [entry.model_dump(exclude={"evidence"}) for entry in args.entries]}
                 eid, item = _attach_result(trace, observations, name, safe_args, result)
                 numeric = {}
                 date_args = {k: v for k, v in safe_args.items() if k in ("start_date", "end_date")}
