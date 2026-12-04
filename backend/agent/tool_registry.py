@@ -339,7 +339,7 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
             sim.update({"assumption_inputs": args.model_dump(), "sku_availability": avail})
             out["guardrail"] = evaluate_guardrails({
                 "order_contribution_profit_pre_ad_fen": sim["contribution_profit_pre_ad_fen"],
-                "sku_availability_status": "unavailable" if "unavailable" in avail else None,
+                "target_sku_availability": "unavailable" if "unavailable" in avail else None,
             }, scope="simulation")
             if "unknown" in avail:
                 out["status"] = "partial"
