@@ -268,19 +268,29 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
 
     def call_model(config, msgs, tools):
         nonlocal latency_ms
-        time_left = deadline - time.monotonic()
-        if time_left <= 0:
-            raise ValueError("AGENT_TIME_LIMIT")
-        request_event = {"stage": "model_request", "purpose": "review" if tools == [REVIEW_TOOL] else "plan"}
-        agent_trace.append(request_event)
-        response = llm_client._post_chat_completions(config, msgs, tools=tools, temperature=0.0,
-                                                     max_tokens=1600, timeout=time_left)
+        for attempt in (1, 2):
+            time_left = deadline - time.monotonic()
+            if time_left <= 0:
+                raise ValueError("AGENT_TIME_LIMIT")
+            request_event = {"stage": "model_request", "attempt": attempt,
+                             "purpose": "review" if tools == [REVIEW_TOOL] else "plan"}
+            agent_trace.append(request_event)
+            try:
+                response = llm_client._post_chat_completions(
+                    config, msgs, tools=tools, temperature=0.0, max_tokens=1600,
+                    timeout=min(time_left, 18) if attempt == 1 else time_left)
+                break
+            except llm_client.LLMCallError as exc:
+                request_event.update(status="error", error=exc.error_source)
+                if attempt == 2 or exc.error_source != "upstream_timeout" or deadline - time.monotonic() < 2:
+                    raise
         request_event.update(status="received", latency_ms=response.get("latency_ms", 0))
         if response.get("request_id"):
             request_ids.append(llm_client.minimize_text(response["request_id"], 128))
         latency_ms += response.get("latency_ms", 0)
         return response
 
+    record_aliases = {}
     previous_error = None
     attempted_tools = 0
     for round_index in range(PLAN_LIMIT):
@@ -347,6 +357,8 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                         "llm_meta": {"used": True, "mode": "agent", "provider": cfg["provider"],
                                      "model": cfg["model"], "latency_ms": latency_ms, "request_ids": request_ids},
                     }
+                if name == "simulate_strategy":
+                    args.evidence_ids = [record_aliases.get(key, key) for key in args.evidence_ids]
                 result = dispatch(conn, store, session, name, args, user_text, faults)
                 safe_args = args.model_dump(exclude={"source_quote"})
                 if name == "record_merchant_parameters":
@@ -362,6 +374,18 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                                  "evidence_type": _number_basis(name, metric, facts),
                                  "evidence_id": ref, "period": date_args}
                 tool_result = {**item, "number_refs": numeric}
+                if name == "get_business_model" and result["status"] == "ok":
+                    rows = []
+                    aliases_by_id = {value: key for key, value in record_aliases.items()}
+                    for parameter in item["result_preview"]["parameters"]:
+                        record_id = parameter["record_id"]
+                        alias = aliases_by_id.get(record_id)
+                        if not alias:
+                            alias = f"p{len(record_aliases) + 1}"
+                            record_aliases[alias] = record_id
+                            aliases_by_id[record_id] = alias
+                        rows.append({**parameter, "record_id": alias})
+                    tool_result["result_preview"] = {**item["result_preview"], "parameters": rows}
             except ValidationError as exc:
                 fields = []
                 schema = CONTRACTS[name][0].model_json_schema()
@@ -395,6 +419,8 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                         locations.append({"field": field, "offset": match.start(),
                                           "fragment": template[max(0, match.start()-5):match.end()+5]})
                 tool_result.update(locations=locations[:32], correction="删除标记位置的裸数字（含日期、中文数量词）或换成本轮 number_refs 中的 [[键]]。保留其他已正确引用的指标。")
+            if tool_result.get("error_code") == "UNKNOWN_MERCHANT_EVIDENCE":
+                tool_result.update(allowed_evidence=list(record_aliases), correction="用本轮经营模型返回的 record_id，缺少时先读取对应参数。")
             if tool_result.get("error_code") == "UNKNOWN_ACTION_EVIDENCE":
                 tool_result.update(allowed_evidence=list(observations), correction="只选择列出的工具证据编号。")
             if tool_result["status"] == "error":
