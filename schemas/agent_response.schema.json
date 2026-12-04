@@ -56,7 +56,7 @@
           "source": { "type": "string" },
           "evidence_type": {
             "type": "string",
-            "enum": ["observed", "calculated", "supported_hypothesis", "unverified_hypothesis"]
+            "enum": ["observed", "calculated", "user_stated", "simulation_assumption", "planned", "supported_hypothesis", "unverified_hypothesis"]
           }
         }
       }

@@ -61,6 +61,23 @@ def _references(data, path=""):
         yield path, data
 
 
+def _number_basis(tool, metric, data):
+    parts = metric.split(".")
+    if parts[0] in ("entries", "parameters", "facts") and len(parts) >= 3 and parts[1].isdigit():
+        row = data[parts[0]][int(parts[1])]
+        basis = row.get("source", row.get("basis"))
+        return {"actual": "observed", "merchant_stated": "user_stated", "assumption": "simulation_assumption",
+                "market_estimate": "unverified_hypothesis"}.get(basis, basis or "observed")
+    if tool == "remember_business_fact":
+        return "simulation_assumption" if data.get("basis") == "assumption" else "user_stated"
+    if parts[0] == "scenario_inputs":
+        return {"scenario_input": "simulation_assumption", "merchant_stated": "user_stated",
+                "store_profile": "observed"}.get(data.get("input_basis", {}).get(parts[-1]), "simulation_assumption")
+    if tool == "simulate_strategy" and parts[0] in ("forecast", "budget_fen"):
+        return "planned"
+    return "calculated"
+
+
 def _render(template, refs):
     literals = REFERENCE.sub("", template)
     if UNSOURCED_NUMBER.search(literals) or "[[" in literals or "]]" in literals:
@@ -342,17 +359,18 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                     ref = f"{eid}.{metric}"
                     numeric[ref] = value
                     refs[ref] = {"metric": metric, "value": value, "source": name,
-                                 "evidence_type": "observed" if name == "remember_business_fact" else "calculated",
+                                 "evidence_type": _number_basis(name, metric, facts),
                                  "evidence_id": ref, "period": date_args}
                 tool_result = {**item, "number_refs": numeric}
             except ValidationError as exc:
                 fields = []
+                schema = CONTRACTS[name][0].model_json_schema()
+                known = set(schema.get("properties", {}))
+                for definition in schema.get("$defs", {}).values():
+                    known.update(definition.get("properties", {}))
                 for error in exc.errors(include_url=False, include_input=False, include_context=False):
                     # Map unknown user-controlled property names to a fixed marker.
-                    schema = CONTRACTS[name][0].model_json_schema()
-                    known = set(schema.get("properties", {}))
-                    for definition in schema.get("$defs", {}).values():
-                        known.update(definition.get("properties", {}))
+
                     path = [part if isinstance(part, int) or part in known else "?" for part in error["loc"]]
                     fields.append({"path": path, "type": error["type"]})
                 event.update(arguments="invalid", fields=fields)

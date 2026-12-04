@@ -322,7 +322,7 @@ def _post_chat_completions(
         )
         raise LLMCallError(
             f"网络或超时异常：{safe_msg}",
-            error_source="proxy_or_network",
+            error_source="upstream_timeout" if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError) else "proxy_or_network",
             request_url=url,
         ) from exc
 
