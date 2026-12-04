@@ -1,0 +1,146 @@
+"""Scripted transport tests cover the protocol, not real model behavior."""
+import json
+from contextlib import closing
+
+import pytest
+
+from backend.agent import llm_client
+from backend.agent.orchestrator import run_agent_turn
+from backend.core.db import get_connection, init_db
+from backend.core.importer import load_sandbox_scenario, upsert_store_from_csv
+
+
+def tool_call(name, **args):
+    return {"tool_calls": [{"id": "call_scripted", "type": "function",
+                            "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+
+def finish(summary, **overrides):
+    return tool_call("finish_turn", **{"intent": "business_advice", "status": "completed",
+                                      "compliance": "allowed", "summary": summary, **overrides})
+
+
+class ScriptedProtocolTransport:
+    def __init__(self, *replies):
+        self.replies = iter(replies)
+        self.calls = []
+
+    def __call__(self, cfg, messages, **kwargs):
+        self.calls.append((list(messages), kwargs["tools"]))
+        response = next(self.replies)
+        return response(messages) if callable(response) else response
+
+
+@pytest.fixture
+def sandbox_db():
+    with closing(get_connection(":memory:")) as conn:
+        init_db(conn)
+        load_sandbox_scenario(conn, "scenario_d")
+        yield conn
+
+
+@pytest.fixture
+def configure(monkeypatch):
+    def install(transport):
+        monkeypatch.setattr(llm_client, "_post_chat_completions", transport)
+        return {"provider": "deepseek", "api_key": "protocol-only"}
+    return install
+
+
+def test_native_tool_observations_date_validation_and_grounding(sandbox_db, configure):
+    def choose_valid_range(messages):
+        tool = messages[-1]
+        assert tool["role"] == "tool" and tool["tool_call_id"] == "call_scripted"
+        assert json.loads(tool["content"])["error_code"] == "INVALID_TOOL_ARGUMENTS"
+        return tool_call("get_store_sales_overview", start_date="2026-11-29", end_date="2026-11-29", channel="offline")
+
+    def make_grounded_reply(messages):
+        prior = [json.loads(msg["content"]) for msg in messages if msg["role"] == "tool"]
+        assert prior[-1]["error_code"] == "UNSOURCED_NUMBER"
+        assert prior[-2]["args"]["channel"] == "offline"
+        assert prior[-2]["number_refs"]["e1.completed_orders"] > 0
+        return finish("堂食有效订单：[[e1.completed_orders]] 单。")
+
+    transport = ScriptedProtocolTransport(
+        tool_call("get_store_sales_overview", start_date="2026-11-29", end_date="2026-11-29", store_id="untrusted"),
+        choose_valid_range,
+        finish("堂食有123456单。"),
+        make_grounded_reply,
+        tool_call("review_answer", verdict="allowed"),
+    )
+    result = run_agent_turn(sandbox_db, "sandbox_store", "sandbox", "今天线下来几单？",
+                            llm_config=configure(transport), owner_id="owner")
+    assert result["llm_meta"]["mode"] == "agent"
+    trace = result["tool_trace"][0]
+    assert trace["args"]["start_date"] == trace["args"]["end_date"] == "2026-11-29"
+    assert result["findings"][0]["value"] == trace["result_preview"]["completed_orders"]
+    assert "123456" not in result["summary"]
+    inventory = transport.calls[0][1]
+    assert all("store_id" not in item["function"]["parameters"]["properties"] for item in inventory)
+    outbound = json.dumps(transport.calls[0][0], ensure_ascii=False)
+    assert "2026-11-29" in outbound and "sandbox_store" not in outbound
+
+
+def test_semantic_compliance_and_store_scoped_incremental_facts(sandbox_db, configure):
+    upsert_store_from_csv(sandbox_db, "merchant_a", "merchant", "store_name,active_channels\n店名不外传,offline\n")
+    upsert_store_from_csv(sandbox_db, "merchant_b", "merchant", "store_name,active_channels\n另一店,offline\n")
+    allowed = tool_call("review_answer", verdict="allowed")
+    transport = ScriptedProtocolTransport(
+        tool_call("remember_business_fact", field="rent_monthly_yuan", value=8600, basis="merchant_stated", source_quote="房租每月8600元"),
+        finish("已记录房租 [[e1.value]] 元。"), allowed,
+        tool_call("remember_business_fact", field="rent_monthly_yuan", value=6800, basis="merchant_stated", source_quote="是6800元"),
+        finish("已修正为 [[e1.value]] 元。"), allowed,
+        tool_call("get_business_model"),
+        finish("目前房租 [[e1.facts.0.value]] 元；可通过合规服务改善复购。"), allowed,
+    )
+    cfg = configure(transport)
+    first = run_agent_turn(sandbox_db, "merchant_a", "merchant", "房租每月8600元。", owner_id="owner", llm_config=cfg)
+    sid = first["session_id"]
+    second = run_agent_turn(sandbox_db, "merchant_a", "merchant", "刚才录错，是6800元。",
+                            owner_id="owner", llm_config=cfg, session_id=sid)
+    assert second["session_id"] == sid
+    assert "房租每月8600元" in json.dumps(transport.calls[3][0], ensure_ascii=False)
+    assert "店名不外传" not in str(transport.calls)
+    for store, mode, owner in [("merchant_b", "merchant", "owner"), ("merchant_a", "merchant", "other"),
+                               ("sandbox_store", "sandbox", "owner")]:
+        with pytest.raises(ValueError, match="SESSION_NOT_AVAILABLE"):
+            run_agent_turn(sandbox_db, store, mode, "继续", owner_id=owner, llm_config=cfg, session_id=sid)
+    again = run_agent_turn(sandbox_db, "merchant_a", "merchant", "不想刷单，合规怎么留客？房租现在是多少？",
+                           owner_id="owner", llm_config=cfg)
+    assert again["session_id"] != sid
+    assert again["decision"] == "approved"
+    assert again["findings"][0]["value"] == 6800
+    assert sandbox_db.execute("SELECT COUNT(*) FROM agent_business_facts").fetchone()[0] == 1
+
+
+def test_review_rejection_prevents_advice_and_timeouts_do_not_invent_output(sandbox_db, configure):
+    transport = ScriptedProtocolTransport(
+        finish("可以直接投放广告和上线套餐。"),
+        tool_call("review_answer", verdict="revise"),
+        finish("可先检查成本与履约情况。"),
+        tool_call("review_answer", verdict="allowed"),
+    )
+    result = run_agent_turn(sandbox_db, "sandbox_store", "sandbox", "接下来要怎么经营？",
+                            llm_config=configure(transport))
+    assert "上线" not in result["summary"]
+    assert result["llm_meta"]["used"]
+
+    def timeout(_):
+        raise llm_client.LLMCallError("timeout", error_source="proxy_or_network",
+                                     request_url="https://api.deepseek.com/chat/completions")
+
+    result = run_agent_turn(sandbox_db, "sandbox_store", "sandbox", "接下来要怎么经营？",
+                            llm_config=configure(ScriptedProtocolTransport(timeout)))
+    assert result["llm_meta"] == {"used": False, "mode": "degraded", "fallback_reason": "proxy_or_network"}
+    assert not result["actions"]
+
+
+def test_server_credentials_are_bound_to_configured_provider(monkeypatch):
+    monkeypatch.setenv("SHOPPULSE_LLM_PROVIDER", "deepseek")
+    monkeypatch.setenv("SHOPPULSE_LLM_API_KEY", "local-test-placeholder")
+    monkeypatch.setenv("SHOPPULSE_LLM_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("SHOPPULSE_LLM_MODEL", "configured-model")
+    requested = {"provider": "custom", "model": "browser-model", "base_url": "https://example.invalid"}
+    cfg = llm_client.resolve_llm_config(requested)
+    assert (cfg["provider"], cfg["base_url"], cfg["model"]) == ("deepseek", "https://api.deepseek.com/v1", "configured-model")
+    assert llm_client.resolve_llm_config({**requested, "api_key": "user-test-placeholder"}) is None

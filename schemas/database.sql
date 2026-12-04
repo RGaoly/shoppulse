@@ -112,3 +112,27 @@ CREATE TABLE IF NOT EXISTS merchant_actions (
 CREATE INDEX IF NOT EXISTS idx_orders_store_date ON orders_fact(store_id, biz_date, channel);
 CREATE INDEX IF NOT EXISTS idx_items_order ON order_items_fact(order_uid);
 CREATE INDEX IF NOT EXISTS idx_ops_store_date ON ops_and_traffic_daily(store_id, biz_date);
+
+CREATE TABLE IF NOT EXISTS agent_sessions (
+    session_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    store_id TEXT NOT NULL REFERENCES stores(store_id) ON DELETE CASCADE,
+    data_source TEXT NOT NULL CHECK (data_source IN ('sandbox', 'estimate', 'merchant')),
+    snapshot_id TEXT NOT NULL,
+    turns_json TEXT NOT NULL,
+    model_json TEXT NOT NULL DEFAULT '[]',
+    version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS agent_business_facts (
+    owner_id TEXT NOT NULL,
+    store_id TEXT NOT NULL REFERENCES stores(store_id) ON DELETE CASCADE,
+    data_source TEXT NOT NULL CHECK (data_source IN ('sandbox', 'estimate', 'merchant')),
+    field TEXT NOT NULL,
+    value_json TEXT NOT NULL,
+    basis TEXT NOT NULL CHECK (basis IN ('merchant_stated', 'assumption')),
+    source_session_id TEXT NOT NULL REFERENCES agent_sessions(session_id) ON DELETE CASCADE,
+    source_snapshot_id TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (owner_id, store_id, data_source, field, basis)
+);

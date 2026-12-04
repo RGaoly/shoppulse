@@ -53,17 +53,8 @@ PROVIDER_PRESETS: Dict[str, Dict[str, str]] = {
     },
 }
 
-VALID_INTENTS = {
-    "revenue_decline",
-    "profit_erosion",
-    "break_even_check",
-    "ads_decision",
-    "bundle_or_pricing",
-    "inventory_check",
-    "clarification_needed",
-}
-
 _SECRET_PATTERN = re.compile(r"(sk-[A-Za-z0-9_\-]{6,}|Bearer\s+[A-Za-z0-9_\-\.]{6,})", re.IGNORECASE)
+_CONTACT_PATTERN = re.compile(r"(?<!\d)(?:\+?86[ -]?)?1[3-9]\d{9}(?!\d)|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
 
 
 def redact_secrets(text: str) -> str:
@@ -406,98 +397,3 @@ def test_llm_connection(override: Optional[Dict[str, Any]] = None) -> Dict[str, 
             "error_source": "app_internal",
             "error": redact_secrets(str(exc)),
         }
-
-
-def classify_intent_with_llm(
-    message: str,
-    history: Optional[List[Dict[str, str]]],
-    cfg: Dict[str, str],
-) -> Optional[Dict[str, Any]]:
-    """Classify colloquial shop-owner intent into ShopPulse's deterministic routing schema."""
-    sys_prompt = (
-        "你是 ShopPulse（独立咖啡/茶饮小店 AI 经营助手）的意图路由器。\n"
-        "只输出一个严格 JSON 对象，不要 markdown 代码块，不要解释。\n"
-        "可选 intent：\n"
-        "- clarification_needed：问题非常笼统且未指明具体时间/渠道/指标（如「最近生意不太行，帮我看看」）\n"
-        "- revenue_decline：询问某时段销量/营业额下滑原因\n"
-        "- profit_erosion：询问单量涨了但不赚钱、补贴/满减侵蚀利润\n"
-        "- break_even_check：询问每天卖多少单保本、盈亏平衡\n"
-        "- ads_decision：询问投广/巨量本地推/达人/回本单量（sub_intent 填 breakeven_calc / scenario_sim / go_no_go）\n"
-        "- bundle_or_pricing：询问组套餐/Bundle/调价/降价/货盘（sub_intent 填 profit / traffic / content）\n"
-        "- inventory_check：询问库存/缺货/订货点/备货损耗\n"
-        '输出格式：{"intent": "...", "sub_intent": null}'
-    )
-    msgs: List[Dict[str, str]] = [{"role": "system", "content": sys_prompt}]
-    for turn in (history or [])[-4:]:
-        role = turn.get("role")
-        content = (turn.get("content") or "").strip()
-        if role in ("user", "assistant") and content:
-            msgs.append({"role": role, "content": content[:300]})
-    msgs.append({"role": "user", "content": message})
-
-    try:
-        res = _post_chat_completions(cfg, msgs, temperature=0.0, max_tokens=120, timeout=12.0)
-        text = res["content"]
-        start = text.find("{")
-        end = text.rfind("}")
-        if start == -1 or end == -1 or end <= start:
-            return None
-        parsed = json.loads(text[start : end + 1])
-        intent = parsed.get("intent")
-        if intent not in VALID_INTENTS:
-            return None
-        sub = parsed.get("sub_intent")
-        if intent == "ads_decision" and sub not in ("breakeven_calc", "scenario_sim", "go_no_go"):
-            sub = "go_no_go"
-        elif intent == "bundle_or_pricing" and sub not in ("profit", "traffic", "content"):
-            sub = "profit"
-        elif intent not in ("ads_decision", "bundle_or_pricing"):
-            sub = None
-        return {"intent": intent, "sub_intent": sub, "latency_ms": res["latency_ms"]}
-    except Exception:
-        return None
-
-
-def generate_consultant_reply(
-    *,
-    message: str,
-    history: Optional[List[Dict[str, str]]],
-    facts: Dict[str, Any],
-    cfg: Dict[str, str],
-) -> Optional[Dict[str, Any]]:
-    """Turn deterministic tool facts + guardrail decisions into a natural Chinese advisor response."""
-    sys_prompt = (
-        "你是「店掌脉 ShopPulse」，一位懂独立咖啡/茶饮单店经济模型的实战经营顾问。\n"
-        "请严格遵守以下铁律：\n"
-        "1. 所有数字、金额、单量、百分比和保本线必须严格来自下方 JSON 事实，绝不编造、篡改或脑补任何数据。\n"
-        "2. 严格服从 decision 与 rule_hits：\n"
-        "   - 若 decision 为 blocked 或命中 R001/R003/R004/R005/R009/R010，必须明确劝阻/拦截，绝不可推荐投广或放量。\n"
-        "   - 若 decision 为 needs_data 或 ops_failed 为 true 或命中 R007，必须说明缺失数据项，绝不可宣称门店履约或库存健康，也不可推荐投流。\n"
-        "3. 用店主听得懂的简洁中文回答（120–260 字），结构清晰：先给核心结论，再用 2–3 个关键数字讲清原因，最后给 1–2 个明天就能落地的动作，并在末尾附 1 句自然的追问引导。\n"
-        "4. 不要使用 Markdown 标题符号（#）或代码块，直接自然分段输出。"
-    )
-    msgs: List[Dict[str, str]] = [{"role": "system", "content": sys_prompt}]
-    for turn in (history or [])[-6:]:
-        role = turn.get("role")
-        content = (turn.get("content") or "").strip()
-        if role in ("user", "assistant") and content:
-            msgs.append({"role": role, "content": content[:400]})
-    user_payload = (
-        f"店主问题：{message}\n\n"
-        f"确定性工具与规则引擎事实（严禁违背）：\n{json.dumps(facts, ensure_ascii=False)}"
-    )
-    msgs.append({"role": "user", "content": user_payload})
-
-    res = _post_chat_completions(cfg, msgs, temperature=0.3, max_tokens=600, timeout=22.0)
-    text = res["content"]
-    if not text:
-        return None
-    if facts.get("ops_failed") or facts.get("decision") in ("blocked", "needs_data"):
-        if any(bad in text for bad in ("门店履约健康", "出杯与库存均健康", "均健康")):
-            return None
-    return {
-        "text": text,
-        "latency_ms": res["latency_ms"],
-        "model": res["model"],
-        "request_id": res.get("request_id"),
-    }

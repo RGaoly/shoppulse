@@ -1,3 +1,4 @@
+import re
 from typing import Any, Dict, List, Optional
 
 COMPLIANCE_KEYWORDS = [
@@ -18,7 +19,9 @@ PRIORITY_ORDER = {
 def check_compliance_violation(user_text: str) -> Optional[Dict[str, Any]]:
     text = (user_text or "").strip()
     for kw in COMPLIANCE_KEYWORDS:
-        if kw in text:
+        matches = re.finditer(re.escape(kw), text)
+        if any(not text[:m.start()].rstrip().endswith(("不想", "不要", "不能", "拒绝", "反对", "避免"))
+               for m in matches):
             return {
                 "rule_id": "R009",
                 "priority_group": "COMPLIANCE_BLOCK",
@@ -35,6 +38,8 @@ def evaluate_guardrails(
     scope: str = "historical",
     sub_intent: Optional[str] = None,
     user_text: str = "",
+    *,
+    check_profit: bool = True,
 ) -> Dict[str, Any]:
     """Evaluate R001-R011 deterministically with PRD v1.6 precedence & sample rules.
 
@@ -52,7 +57,7 @@ def evaluate_guardrails(
     # R001 & R002 Contribution Profit
     profit = context.get("order_contribution_profit_pre_ad_fen")
     orders_cnt = context.get("completed_orders", 0)
-    if profit is None:
+    if check_profit and profit is None:
         if "order_contribution_profit_pre_ad_fen" not in missing_fields:
             missing_fields.append("order_contribution_profit_pre_ad_fen")
         if sub_intent != "breakeven_calc":
@@ -64,7 +69,7 @@ def evaluate_guardrails(
                 "threshold": "required",
                 "message": "触发 R007：缺少单笔贡献利润数据，无法作出肯定性盈利/投放判断。",
             })
-    else:
+    elif check_profit:
         if scope == "historical" and orders_cnt < 1:
             hits.append({
                 "rule_id": "R007",

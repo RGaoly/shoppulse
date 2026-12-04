@@ -1,0 +1,327 @@
+import re
+from datetime import date
+from decimal import Decimal
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from backend.agent.llm_client import minimize_text
+from backend.core.finance import compute_dynamic_break_even, yuan_to_fen
+from backend.core.guardrails import evaluate_guardrails
+from backend.core.tools import (
+    tool_get_campus_and_market_context,
+    tool_get_channel_and_ops_breakdown,
+    tool_get_douyin_local_funnel,
+    tool_get_store_sales_overview,
+    tool_simulate_pricing_and_ads_plan,
+)
+
+Money = Annotated[float, Field(ge=0, le=1e9, allow_inf_nan=False)]
+SignedMoney = Annotated[float, Field(ge=-1e9, le=1e9, allow_inf_nan=False)]
+Ratio = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+Count = Annotated[int, Field(ge=0, le=100_000_000)]
+Channel = Literal["offline", "meituan", "taobao_flash", "douyin"]
+ALLOWED_FIELDS = {
+    "rent_monthly_yuan", "monthly_fixed_cost_yuan", "monthly_labor_cost_yuan",
+    "operating_days_per_month", "planned_daily_ad_spend_yuan",
+    "avg_contribution_profit_yuan", "daily_orders", "incremental_ratio",
+}
+
+
+class Args(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Dates(Args):
+    start_date: str
+    end_date: str
+
+
+class Sales(Dates):
+    channel: Literal["all", "offline", "meituan", "taobao_flash", "douyin"] = "all"
+    compare_to: Literal["previous_period", "last_week_same_days"] = "previous_period"
+
+
+class Ops(Dates):
+    dimension: Literal["all", "channel_funnel", "sku_matrix", "ops_inventory"] = "all"
+
+
+class Funnel(Dates):
+    sku: Annotated[str, Field(pattern=r"^(all|sku_\d+)$")] = "all"
+
+
+class Catalog(Args):
+    pass
+
+
+class BundleItem(Args):
+    sku: Annotated[str, Field(pattern=r"^sku_\d+$")]
+    qty: Annotated[int, Field(ge=1, le=100)] = 1
+
+
+class Bundle(Args):
+    channel: Channel
+    items: Annotated[list[BundleItem], Field(min_length=1, max_length=10)]
+    price_yuan: Money
+    merchant_discount_yuan: Money = 0
+    platform_subsidy_yuan: Money = 0
+    platform_tech_fee_rate: Ratio
+    fulfillment_fee_yuan: Money
+    order_packaging_yuan: Money
+
+
+class Ads(Dates):
+    budget_yuan: Money
+    goal: Literal["breakeven_calc", "scenario_sim", "go_no_go"] = "breakeven_calc"
+    attributed_redemptions: Count | None = None
+    incremental_ratio: Ratio | None = None
+
+
+class StoreBreakEven(Args):
+    avg_contribution_profit_yuan: SignedMoney | None = None
+    monthly_fixed_cost_yuan: Money | None = None
+    operating_days_per_month: Annotated[int, Field(ge=1, le=31)] | None = None
+    planned_daily_ad_spend_yuan: Money | None = None
+
+
+class RememberFact(Args):
+    field: str
+    value: SignedMoney
+    basis: Literal["merchant_stated", "assumption"]
+    source_quote: Annotated[str, Field(min_length=1, max_length=160)]
+
+
+class Action(Args):
+    kind: Literal["investigate", "promotion", "advertising", "prohibited"]
+    text: Annotated[str, Field(min_length=1, max_length=240)]
+    evidence: Annotated[list[str], Field(max_length=8)] = Field(default_factory=list)
+
+
+class Finish(Args):
+    intent: Literal["revenue_decline", "profit_erosion", "break_even_check", "ads_decision",
+                    "bundle_or_pricing", "inventory_check", "clarification_needed", "business_advice"]
+    status: Literal["completed", "partial", "needs_clarification"]
+    compliance: Literal["allowed", "prohibited"]
+    summary: Annotated[str, Field(min_length=1, max_length=1400)]
+    actions: Annotated[list[Action], Field(max_length=4)] = Field(default_factory=list)
+
+
+CONTRACTS = {
+    "get_store_sales_overview": (Sales, "计算指定期间、渠道的销售、贡献利润、相邻等长对比和保本。"),
+    "get_channel_and_ops_breakdown": (Ops, "查询渠道订单变化、商品表现、出杯、准时率和库存。"),
+    "get_douyin_local_funnel": (Funnel, "查询抖音漏斗，或查询包含指定 SKU 的订单经济指标；商品级曝光等不可用。"),
+    "get_campus_and_market_context": (Dates, "只读取门店已导入的天气和商圈数据，不查询实时天气。"),
+    "list_catalog": (Catalog, "取得当前门店的商品名、短期 SKU 引用、售价、成本与可售状态。"),
+    "get_business_model": (Catalog, "读取本店对话已记录的事实与假设、来源状态及可引用的数值。"),
+    "simulate_bundle": (Bundle, "按给定 SKU、渠道费率、包材和优惠计算假设促销方案，不执行。"),
+    "simulate_ads": (Ads, "以该店抖音核销贡献利润和指定预算算保本或假设广告场景，不执行。"),
+    "simulate_store_break_even": (StoreBreakEven, "从已知经营模型或显式假设推算日保本线，不写入账本。"),
+    "remember_business_fact": (RememberFact, "只记录本轮店主明确陈述的数值或假设，source_quote 必须原文，金额默认元；incremental_ratio 为小数。"),
+    "finish_turn": (Finish, "提交结论。每个数值必须用 [[e1.metric]] 形式引用实际提供的证据键，禁止手写数字。推广或投广动作必须引用方案证据 ID。"),
+}
+
+
+def tool_definitions():
+    return [
+        {"type": "function", "function": {"name": name, "description": description,
+                                         "parameters": model.model_json_schema()}}
+        for name, (model, description) in CONTRACTS.items()
+    ]
+
+
+def _dates(args):
+    start, end = date.fromisoformat(args.start_date), date.fromisoformat(args.end_date)
+    if start.isoformat() != args.start_date or end.isoformat() != args.end_date or not 0 <= (end - start).days <= 365:
+        raise ValueError("INVALID_DATE_RANGE")
+    return start.isoformat(), end.isoformat()
+
+
+def _catalog(conn, store):
+    rows = conn.execute(
+        """SELECT sku_id, sku_name, retail_price_fen, current_bom_cost_fen,
+                  current_packaging_cost_fen, availability_status
+           FROM sku_master WHERE store_id=? ORDER BY sku_id LIMIT 100""",
+        (store["store_id"],),
+    )
+    return {f"sku_{i}": dict(row) for i, row in enumerate(rows, 1)}
+
+
+def _result(data, *, missing=(), warnings=()):
+    return {"status": "partial" if missing else "ok", "error_code": None, "data": data,
+            "missing_fields": list(missing), "warnings": list(warnings)}
+
+
+def _remember(session, args, user_text):
+    quote = args.source_quote.strip()
+    values = set()
+    for match in re.finditer(r"-?\d+(?:,\d{3})*(?:\.\d+)?\s*(?:万|%)?", quote):
+        raw = match.group().strip().replace(",", "")
+        scale = 10000 if raw.endswith("万") else Decimal("0.01") if raw.endswith("%") else 1
+        values.add(Decimal(raw.rstrip("万%")) * scale)
+    if args.field not in ALLOWED_FIELDS or not quote or quote not in user_text or Decimal(str(args.value)) not in values:
+        raise ValueError("FACT_NOT_EXPLICIT_IN_CURRENT_MESSAGE")
+    if args.field == "operating_days_per_month" and not (1 <= args.value <= 31 and args.value.is_integer()):
+        raise ValueError("INVALID_BUSINESS_VALUE")
+    if args.field == "incremental_ratio" and not 0 <= args.value <= 1:
+        raise ValueError("INVALID_BUSINESS_VALUE")
+    if args.field != "avg_contribution_profit_yuan" and args.value < 0:
+        raise ValueError("INVALID_BUSINESS_VALUE")
+    session.changes[args.field, args.basis] = {"value": args.value, "snapshot": session.snapshot_id}
+    return _result({"field": args.field, "basis": args.basis, "value": args.value})
+
+
+def _break_even(store, session, args):
+    model = {x["field"]: x["value"] for x in session.model()
+             if x["basis"] == "merchant_stated" and x["status"] == "current"}
+    fields = {
+        "monthly_fixed_cost_yuan": None if store["monthly_fixed_cost_fen"] is None else store["monthly_fixed_cost_fen"] / 100,
+        "operating_days_per_month": store["operating_days_per_month"],
+        "planned_daily_ad_spend_yuan": store["planned_daily_ad_spend_fen"] / 100,
+        "avg_contribution_profit_yuan": None,
+    }
+    values, basis = {}, {}
+    for name, default in fields.items():
+        explicit = getattr(args, name)
+        values[name] = explicit if explicit is not None else model.get(name, default)
+        basis[name] = "scenario_input" if explicit is not None else "merchant_stated" if name in model else "store_profile"
+    missing = [name for name, value in values.items() if value is None]
+    be, warnings = compute_dynamic_break_even(
+        yuan_to_fen(values["monthly_fixed_cost_yuan"]), int(values["operating_days_per_month"]),
+        yuan_to_fen(values["planned_daily_ad_spend_yuan"]),
+        yuan_to_fen(values["avg_contribution_profit_yuan"]),
+    )
+    return _result({"scenario_inputs": values, "input_basis": basis, "break_even_orders": be},
+                   missing=missing, warnings=warnings)
+
+
+def _dispatch(conn, store, session, name, args, user_text, faults):
+    scope = (conn, store["store_id"], store["snapshot_id"], store["data_mode"])
+    if isinstance(args, Dates):
+        dates = _dates(args)
+    if name == "get_store_sales_overview":
+        if args.channel != "all" and args.channel not in store["active_channels"]:
+            raise ValueError("INACTIVE_CHANNEL")
+        out = tool_get_store_sales_overview(*scope, *dates, channel=args.channel, compare_to=args.compare_to, fault_tools=faults)
+        if out["data"] and args.channel != "all":
+            for metric in ("dynamic_break_even_orders", "baseline_break_even_orders", "daily_operating_profit_fen", "total_ad_spend_fen"):
+                out["data"].pop(metric, None)
+        if out["data"] and args.channel == "all" and store["data_mode"] == "merchant":
+            channels = conn.execute(
+                """SELECT DISTINCT channel FROM ops_and_traffic_daily
+                   WHERE store_id=? AND biz_date BETWEEN ? AND ?""", (store["store_id"], *dates),
+            )
+            if set(store["active_channels"]) - {row["channel"] for row in channels}:
+                out["data"]["total_ad_spend_fen"] = None
+                out["data"]["daily_operating_profit_fen"] = None
+                out["missing_fields"].append("ad_spend_coverage")
+                out["status"] = "partial"
+        return out
+    if name == "get_channel_and_ops_breakdown":
+        out = tool_get_channel_and_ops_breakdown(*scope, *dates, dimension=args.dimension, fault_tools=faults)
+        if out["data"]:
+            aliases = {row["sku_id"]: alias for alias, row in _catalog(conn, store).items()}
+            data = out["data"]
+            if "sku_matrix" in data:
+                data["sku_matrix"] = {aliases[k]: v for k, v in data["sku_matrix"].items() if k in aliases}
+            if "ops_inventory" in data:
+                ops = data["ops_inventory"]
+                ops["unavailable_skus"] = [aliases[k] for k in ops["unavailable_skus"] if k in aliases]
+                out["guardrail"] = evaluate_guardrails(ops, check_profit=False)
+        return out
+    if name == "get_douyin_local_funnel":
+        sku_id = "all"
+        if args.sku != "all":
+            sku = _catalog(conn, store).get(args.sku)
+            if not sku:
+                raise ValueError("UNKNOWN_SKU_ALIAS")
+            sku_id = sku["sku_id"]
+        return tool_get_douyin_local_funnel(*scope, *dates, sku_id=sku_id, fault_tools=faults)
+    if name == "get_campus_and_market_context":
+        out = tool_get_campus_and_market_context(*scope, *dates, fault_tools=faults)
+        if out["data"]:
+            out["data"].pop("competitor_events", None)
+        return out
+    if name == "list_catalog":
+        return _result({"items": {alias: {
+            **{k: v for k, v in row.items() if k not in ("sku_id", "sku_name")},
+            "sku_name": minimize_text(row["sku_name"], 80),
+        } for alias, row in _catalog(conn, store).items()}})
+    if name == "get_business_model":
+        return _result({"facts": session.model()})
+    if name == "remember_business_fact":
+        return _remember(session, args, user_text)
+    if name == "simulate_store_break_even":
+        return _break_even(store, session, args)
+    if name == "simulate_bundle":
+        catalog = _catalog(conn, store)
+        if args.channel not in store["active_channels"] or args.merchant_discount_yuan > args.price_yuan:
+            raise ValueError("INVALID_BUNDLE_INPUTS")
+        if any(item.sku not in catalog for item in args.items):
+            raise ValueError("UNKNOWN_SKU_REFERENCE")
+        out = tool_simulate_pricing_and_ads_plan(
+            *scope, mode="bundle_calc", channel=args.channel,
+            items=[{"sku_id": catalog[it.sku]["sku_id"], "qty": it.qty} for it in args.items],
+            proposed_price_fen=yuan_to_fen(args.price_yuan),
+            merchant_discount_fen=yuan_to_fen(args.merchant_discount_yuan),
+            platform_subsidy_fen=yuan_to_fen(args.platform_subsidy_yuan),
+            platform_tech_fee_rate=args.platform_tech_fee_rate,
+            merchant_fulfillment_fee_fen=yuan_to_fen(args.fulfillment_fee_yuan),
+            order_packaging_fen=yuan_to_fen(args.order_packaging_yuan),
+        )
+        if out["data"]:
+            sim = out["data"]
+            avail = [it["availability_status"] for it in sim.pop("items")]
+            sim.update({"assumption_inputs": args.model_dump(), "sku_availability": avail})
+            out["guardrail"] = evaluate_guardrails({
+                "order_contribution_profit_pre_ad_fen": sim["contribution_profit_pre_ad_fen"],
+                "sku_availability_status": "unavailable" if "unavailable" in avail else None,
+            }, scope="simulation")
+            if "unknown" in avail:
+                out["status"] = "partial"
+                out["missing_fields"].append("sku_availability")
+        return out
+    if name == "simulate_ads":
+        if "douyin" not in store["active_channels"]:
+            raise ValueError("INACTIVE_CHANNEL")
+        funnel = tool_get_douyin_local_funnel(*scope, *dates, fault_tools=faults)
+        base = funnel["data"] or {}
+        ops = tool_get_channel_and_ops_breakdown(*scope, *dates, fault_tools=faults)
+        sim = tool_simulate_pricing_and_ads_plan(
+            *scope, mode="ads_breakeven", channel="douyin", sub_intent="breakeven_calc",
+            budget_fen=yuan_to_fen(args.budget_yuan), estimated_attributed_redemptions=args.attributed_redemptions,
+            avg_contribution_profit_pre_ad_fen=base.get("redeemed_contribution_profit_pre_ad_fen"),
+            avg_redeemed_revenue_fen=base.get("avg_redeemed_revenue_fen"), incremental_ratio=args.incremental_ratio,
+        )
+        data = sim["data"] or {}
+        data["assumption_inputs"] = args.model_dump()
+        signals = (ops["data"] or {}).get("ops_inventory", {})
+        sim["guardrail"] = evaluate_guardrails({
+            "avg_prep_minutes": None, "on_time_rate": None, "stock_status": None, **signals,
+            "order_contribution_profit_pre_ad_fen": data.get("avg_contribution_profit_pre_ad_fen"),
+            "net_incremental_profit_fen": data.get("net_incremental_profit_fen"), "is_ads_check": True,
+        }, scope="simulation", sub_intent=args.goal)
+        missing = set(funnel["missing_fields"]) | set(sim["guardrail"]["missing_fields"])
+        if base.get("redeemed_contribution_profit_pre_ad_fen") is None:
+            missing.add("redeemed_contribution_profit_pre_ad_fen")
+        if args.goal != "breakeven_calc":
+            if args.incremental_ratio is None:
+                missing.add("incremental_ratio")
+            if args.attributed_redemptions is None:
+                missing.add("attributed_redemptions")
+        sim["missing_fields"] = sorted(missing)
+        if missing:
+            sim["status"] = "partial"
+        return sim
+    raise ValueError("UNKNOWN_TOOL")
+
+
+def dispatch(conn, store, session, name, args, user_text, faults):
+    if name == "remember_business_fact":
+        return _dispatch(conn, store, session, name, args, user_text, faults)
+    with conn:
+        conn.execute("BEGIN")
+        revision = conn.execute("SELECT snapshot_id FROM stores WHERE store_id=? AND data_mode=?",
+                                (store["store_id"], store["data_mode"])).fetchone()
+        if not revision or revision["snapshot_id"] != store["snapshot_id"]:
+            raise ValueError("SNAPSHOT_EXPIRED")
+        return _dispatch(conn, store, session, name, args, user_text, faults)

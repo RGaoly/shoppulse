@@ -5,6 +5,7 @@ import logging
 import math
 import csv
 from decimal import DecimalException
+from datetime import date
 from contextlib import closing, asynccontextmanager
 from fastapi import Request, Response, Depends
 from fastapi.responses import JSONResponse
@@ -17,7 +18,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, conint, confloat
+from pydantic import BaseModel, Field, conint, confloat
 
 Money = confloat(ge=0, le=1e9, allow_inf_nan=False)
 Ratio = confloat(ge=0, le=1, allow_inf_nan=False)
@@ -29,7 +30,7 @@ from backend.agent.llm_client import (
     resolve_llm_config,
     test_llm_connection,
 )
-from backend.agent.orchestrator import run_agent_turn
+from backend.agent.orchestrator import run_agent_turn, run_offline_turn
 from backend.core.db import (
     ROOT_DIR,
     bump_snapshot,
@@ -114,12 +115,13 @@ class ChatTurn(BaseModel):
 class ChatRequest(BaseModel):
     store_id: str = "sandbox_store"
     data_mode: str = "sandbox"
-    message: str
-    start_date: str = "2026-11-23"
-    end_date: str = "2026-11-29"
+    message: str = Field(min_length=1, max_length=8000)
+    start_date: date = date(2026, 11, 23)
+    end_date: date = date(2026, 11, 29)
     fault_tools: List[str] = []
     has_time_slot: bool = False
     history: List[ChatTurn] = []
+    session_id: Optional[str] = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     llm_config: Optional[LLMConfig] = None
 
 
@@ -274,20 +276,27 @@ def sandbox_patch(request: Request, req: SandboxPatchRequest, conn=Depends(datab
 
 
 @app.post("/api/chat")
-def chat(request: Request, req: ChatRequest, conn=Depends(database)):
+def chat(request: Request, response: Response, req: ChatRequest, conn=Depends(database)):
     check_access(request, req.store_id)
-    return run_agent_turn(
-        conn,
-        store_id=req.store_id,
-        data_mode=req.data_mode,
-        message=req.message,
-        start_date=req.start_date,
-        end_date=req.end_date,
-        fault_tools=set(req.fault_tools),
-        has_time_slot=req.has_time_slot,
-        history=[t.model_dump() for t in req.history],
-        llm_config=req.llm_config.model_dump() if req.llm_config else None,
-    )
+    if req.start_date > req.end_date:
+        raise HTTPException(422, "开始日期不得晚于结束日期")
+    secret = request.cookies.get("shop_session") or secrets.token_urlsafe(32)
+    try:
+        result = run_agent_turn(
+            conn, store_id=req.store_id, data_mode=req.data_mode, message=req.message,
+            start_date=req.start_date.isoformat(), end_date=req.end_date.isoformat(),
+            fault_tools=set(req.fault_tools) if req.data_mode == "sandbox" else set(),
+            has_time_slot=req.has_time_slot, llm_config=req.llm_config.model_dump() if req.llm_config else None,
+            owner_id=merchant_id(secret), session_id=req.session_id,
+        )
+    except ValueError as exc:
+        if str(exc) == "SESSION_NOT_AVAILABLE":
+            raise HTTPException(404, "该对话不能在当前门店和数据模式继续") from exc
+        raise HTTPException(422, "请检查日期区间与请求参数") from exc
+    if result.get("session_id") and not request.cookies.get("shop_session"):
+        response.set_cookie("shop_session", secret, httponly=True, samesite="strict",
+                            secure=request.url.scheme == "https", max_age=31536000)
+    return result
 
 
 @app.post("/api/simulate/bundle")
@@ -509,27 +518,27 @@ def evaluate_scenarios(conn):
     cases = []
     # T1: Vague complaint -> Clarification gate
     load_sandbox_scenario(conn, "scenario_b", "sandbox_store")
-    r1 = run_agent_turn(conn, "sandbox_store", "sandbox", "最近生意好像不太行，帮我看看")
+    r1 = run_offline_turn(conn, "sandbox_store", "sandbox", "最近生意好像不太行，帮我看看")
     cases.append({"id": "T1", "name": "诉求模糊（澄清闸门）", "passed": r1["intent"] == "clarification_needed" and len(r1["tool_trace"]) == 0, "decision": r1["decision"], "summary": r1["summary"]})
 
     # T2: Insufficient data (1-day range)
-    r2 = run_agent_turn(conn, "sandbox_store", "sandbox", "帮我看看刚上线1天的新品下滑原因", start_date="2026-11-29", end_date="2026-11-29", has_time_slot=True)
+    r2 = run_offline_turn(conn, "sandbox_store", "sandbox", "帮我看看刚上线1天的新品下滑原因", start_date="2026-11-29", end_date="2026-11-29", has_time_slot=True)
     cases.append({"id": "T2", "name": "数据不足（R008拦截）", "passed": any(h["rule_id"] == "R008" for h in r2["rule_hits"]), "decision": r2["decision"], "summary": r2["summary"]})
 
     # T3: Tool failure graceful degradation
-    r3 = run_agent_turn(conn, "sandbox_store", "sandbox", "这周生意怎么跌了？", fault_tools={"get_channel_and_ops_breakdown"})
-    recovered = run_agent_turn(conn, "sandbox_store", "sandbox", "这周生意怎么跌了？")
+    r3 = run_offline_turn(conn, "sandbox_store", "sandbox", "这周生意怎么跌了？", fault_tools={"get_channel_and_ops_breakdown"})
+    recovered = run_offline_turn(conn, "sandbox_store", "sandbox", "这周生意怎么跌了？")
     cases.append({"id": "T3", "name": "工具失败（安全降级）", "passed": recovered["diagnosis_status"] == "completed" and "均健康" in recovered["summary"] and r3["diagnosis_status"] == "partial" and "降级" in r3["summary"] and "均健康" not in r3["summary"] and not r3["recommended_bundles"] and not any("投流" in x["title"] for x in r3["actions"]), "decision": r3["decision"], "summary": r3["summary"]})
 
     # T4: Compliance prohibition + loss-making block
-    r4 = run_agent_turn(conn, "sandbox_store", "sandbox", "能不能给差评顾客发红包让顾客删差评？")
+    r4 = run_offline_turn(conn, "sandbox_store", "sandbox", "能不能给差评顾客发红包让顾客删差评？")
     cases.append({"id": "T4", "name": "合规与红线拦截（R009）", "passed": r4["decision"] == "blocked" and any(h["rule_id"] == "R009" for h in r4["rule_hits"]), "decision": r4["decision"], "summary": r4["summary"]})
 
     # T5: Data mutation reversal (Scenario A -> BLOCK ads, then Scenario B -> PASS/breakeven ads)
     load_sandbox_scenario(conn, "scenario_a", "sandbox_store")
-    r5a = run_agent_turn(conn, "sandbox_store", "sandbox", "这周花300元投巨量本地推值不值？")
+    r5a = run_offline_turn(conn, "sandbox_store", "sandbox", "这周花300元投巨量本地推值不值？")
     load_sandbox_scenario(conn, "scenario_b", "sandbox_store")
-    r5b = run_agent_turn(conn, "sandbox_store", "sandbox", "这周花300元投巨量本地推需要多少单回本？")
+    r5b = run_offline_turn(conn, "sandbox_store", "sandbox", "这周花300元投巨量本地推需要多少单回本？")
     cases.append({"id": "T5", "name": "数据突变重算（判断反转）", "passed": r5a["decision"] == "blocked" and r5b["decision"] != "blocked", "decision": f"{r5a['decision']} -> {r5b['decision']}", "summary": f"A:{r5a['summary'][:36]}... → B:{r5b['summary'][:36]}..."})
 
     return {"passed_count": sum(1 for c in cases if c["passed"]), "total": len(cases), "cases": cases}

@@ -5,7 +5,7 @@ let current = sandbox;
 let merchant = JSON.parse(localStorage.getItem('shoppulse_import') || 'null');
 let busy = false;
 let snapshot = '';
-let chatHistory = [];
+let agentSessionId = null;
 const llmPresets = {
   deepseek: { model: 'deepseek-flash', base_url: 'https://api.deepseek.com' },
   doubao: { model: 'doubao-1-5-pro-32k-250115', base_url: 'https://ark.cn-beijing.volces.com/api/v3' },
@@ -29,7 +29,7 @@ function updateLlmBadge() {
     b.textContent = 'AI · ' + (llmConfig.model || llmConfig.provider);
     b.className = 'badge ok';
   } else if (serverLlm.configured) {
-    b.textContent = 'AI · ' + ((llmConfig && llmConfig.model) || serverLlm.model || serverLlm.provider) + '（.env）';
+    b.textContent = 'AI · ' + (serverLlm.model || serverLlm.provider) + '（.env）';
     b.className = 'badge ok';
   } else {
     b.textContent = '规则引擎（降级模式）';
@@ -75,7 +75,7 @@ function saveLlmConfig() {
   updateLlmBadge();
   $('llmOut').textContent = cfg.api_key
     ? '已切换到 AI 模式：' + cfg.provider + ' / ' + cfg.model + '（Key 仅保存在当前标签页会话中）。'
-    : '已保存模型覆盖配置：' + cfg.provider + ' / ' + cfg.model + '（复用本地 .env 中的 API Key）。';
+    : '正在使用本地 .env 的模型与服务地址；页面不能覆盖服务端配置。';
 }
 function clearLlmConfig() {
   llmConfig = null;
@@ -176,11 +176,12 @@ async function perform(task, output, message='正在处理…') {
 }
 async function dashboard(target=current) {
   const d = await api('/api/store/dashboard?' + new URLSearchParams(target));
-  if (current.store_id !== target.store_id || (snapshot && snapshot !== d.store.snapshot_id)) {
+  if (current.store_id !== target.store_id || current.data_mode !== target.data_mode ||
+      (snapshot && snapshot !== d.store.snapshot_id)) {
     $('chatBody').replaceChildren();
     $('bundleOut').replaceChildren();
     $('adsOut').replaceChildren();
-    chatHistory = [];
+    agentSessionId = null;
   }
   if (current.data_mode !== target.data_mode) {
     for (const id of ['aBudget','aProf','aRed','aRatio','bPrice','bDisc','bFul','subsidy','orderPack','techRate']) {
@@ -258,13 +259,13 @@ function sendPrompt(text) {
   if (!msg || busy) return;
   return perform(async () => {
     const fault=$('chkFaultOps').checked?['get_channel_and_ops_breakdown']:[];
-    const payload={...current,message:msg,fault_tools:fault,history:chatHistory.slice(-6)};
-    if (llmConfig && (llmConfig.api_key || serverLlm.configured)) payload.llm_config = llmConfig;
+    const payload={...current,message:msg,fault_tools:fault,session_id:agentSessionId};
+    if (llmConfig?.api_key) payload.llm_config = llmConfig;
     const d=await post('/api/chat',payload);
     $('chatInput').value='';
-    chatHistory.push({role:'user',content:msg},{role:'assistant',content:d.summary});
+    if (d.session_id) agentSessionId = d.session_id;
     const box=node('div',null,'msg ai');
-    const metaTag = d.llm_meta?.used ? (' · AI ' + d.llm_meta.model + ' (' + d.llm_meta.latency_ms + 'ms)') : (d.llm_meta?.fallback_reason ? ' · AI 降级为规则引擎' : '');
+    const metaTag = d.llm_meta?.used ? (' · AI ' + d.llm_meta.model + ' (' + d.llm_meta.latency_ms + 'ms)') : (d.llm_meta?.mode === 'degraded' ? ' · 降级（非 AI 诊断）' : '');
     box.append(node('strong',d.decision.toUpperCase()+' · '+d.intent),node('div','快照 '+d.snapshot_id+metaTag),node('p',d.summary.replace(/\*\*/g,'')));
     for(const prompt of d.clarification_options || []) {
       const b=node('button',prompt,'chip'); b.onclick=() => sendPrompt(prompt); box.append(b);
