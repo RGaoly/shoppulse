@@ -700,5 +700,8 @@ if FRONTEND_DIR.exists():
 def serve_index():
     idx = FRONTEND_DIR / "index.html"
     if idx.exists():
-        return HTMLResponse(idx.read_text(encoding="utf-8"))
+        html = idx.read_text(encoding="utf-8")
+        asset_version = (FRONTEND_DIR / "app.js").stat().st_mtime_ns
+        return HTMLResponse(html.replace("/static/app.js", f"/static/app.js?v={asset_version}"),
+                            headers={"Cache-Control": "no-cache"})
     return HTMLResponse("<h1>ShopPulse API Running</h1>")
