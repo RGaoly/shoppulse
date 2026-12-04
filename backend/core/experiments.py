@@ -147,7 +147,7 @@ def set_status(conn, store_id, eid, state):
 
 def record_actuals(conn, store, eid, actuals):
     row = _experiment(conn, store["store_id"], eid)
-    if row["status"] != "running":
+    if row["status"] not in ("running", "stopped") or row["actuals"] is not None:
         raise ValueError("EXPERIMENT_NOT_RUNNING")
     strategy = json.loads(row["strategy"])
     actual = actuals.totals.contribution() - strategy["baseline_contribution_fen"] - actuals.actual_spend_fen
@@ -168,6 +168,7 @@ def record_actuals(conn, store, eid, actuals):
             valid_through=period["end"], evidence=f"experiment:{eid}",
         ))
         result["calibration_id"] = calibration_id
-    conn.execute("UPDATE merchant_experiments SET status='completed', actuals=? WHERE experiment_id=?",
-                 (json.dumps(result, ensure_ascii=False), eid))
-    return {"experiment_id": eid, "status": "completed", "evaluation": result}
+    status = "stopped" if row["status"] == "stopped" else "completed"
+    conn.execute("UPDATE merchant_experiments SET status=?, actuals=? WHERE experiment_id=?",
+                 (status, json.dumps(result, ensure_ascii=False), eid))
+    return {"experiment_id": eid, "status": status, "evaluation": result}

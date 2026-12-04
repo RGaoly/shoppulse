@@ -298,7 +298,7 @@ async function refreshStrategies() {
       });
     } else if (exp?.status === 'confirmed') {
       button('标记已手工开始', () => post(path+'/experiments/'+exp.experiment_id,{status:'running'},'PATCH'));
-    } else if (exp?.status === 'running') {
+    } else if (exp && ['running','stopped'].includes(exp.status) && !exp.evaluation) {
       button('录入结果', async () => {
         const input = prompt('实际订单数、净收入(元)、变动成本(元)、额外支出(元)，逗号分隔');
         if (!input) return;

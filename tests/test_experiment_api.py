@@ -1,7 +1,9 @@
+import pytest
 from fastapi.testclient import TestClient
 
 
-def test_manual_closed_loop_with_hourly_observations(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stop_early", [False, True])
+def test_manual_closed_loop_with_hourly_observations(tmp_path, monkeypatch, stop_early):
     from backend.main import app
 
     monkeypatch.setenv("SHOPPULSE_DB_PATH", str(tmp_path / "experiment.sqlite3"))
@@ -43,8 +45,11 @@ def test_manual_closed_loop_with_hourly_observations(tmp_path, monkeypatch):
                    "actual_spend_fen": 400, "feedback": "现场观察记录", "next_decision": "iterate"}
         assert owner.post(run + "/results", json=outcome).status_code == 409
         assert owner.patch(run, json={"status": "running"}).json()["status"] == "running"
+        if stop_early:
+            assert owner.patch(run, json={"status": "stopped"}).json()["status"] == "stopped"
         result = owner.post(run + "/results", json=outcome).json()
-        assert result["status"] == "completed"
+        assert result["status"] == ("stopped" if stop_early else "completed")
+        assert owner.post(run + "/results", json=outcome).status_code == 409
         evaluation = result["evaluation"]
         assert evaluation["actual_incremental_profit_fen"] == 1600
         assert evaluation["prediction_error_fen"] == -1300
