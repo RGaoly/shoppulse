@@ -146,7 +146,7 @@ def _finish(args, refs, observations):
             rendered, _ = _render("[[" + ref + "]]", refs)
             summary += f"\n{label}：{rendered}"
             used.append(ref)
-    if args.status == "completed" and not used and any(refs) and args.compliance != "prohibited" and args.presentation != "receipt":
+    if args.status == "completed" and not used and any(refs) and args.compliance != "prohibited":
         raise ValueError("EXPECTED_GROUNDED_FINDINGS")
     actions = []
     for action in args.actions:
@@ -303,6 +303,8 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
             ):
                 raise ValueError("RECEIPT_REQUIRES_MODEL_RECORDS")
             args.summary = "已读取本店经营模型。" if not session.parameters else "已保存为待确认经营参数。"
+            if not args.result_refs and refs:
+                args.result_refs = [key for key in refs if key.endswith(".value")][:16] or list(refs)[:16]
         summary, used_refs, actions = _finish(args, refs, observations)
         if any(p.key.startswith("hourly.") for p in session.parameters):
             summary += "\n时段汇总不能识别同一人是否经历多个环节，人次之比不能当作逐人追踪转化率。"
