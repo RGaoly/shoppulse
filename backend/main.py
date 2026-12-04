@@ -543,6 +543,27 @@ def accept_parameter_draft(request: Request, store_id: str, draft_id: str, conn=
     return {"saved_pending": len(entries)}
 
 
+class ParameterSelection(BaseModel):
+    record_ids: list[str] = Field(min_length=1)
+
+
+@app.post("/api/merchant/{store_id}/model/confirm-selected")
+def confirm_selected_parameters(request: Request, store_id: str, selection: ParameterSelection,
+                                conn=Depends(database)):
+    ids = selection.record_ids
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        store = require_merchant(request, conn, store_id)
+        pending = {p["record_id"]: p for p in parameters(conn, store_id) if p["confirmation"] == "pending"}
+        if len(set(ids)) != len(ids) or any(record_id not in pending for record_id in ids):
+            raise HTTPException(409, "选中记录已变化或重复，本次未确认任何记录，请刷新后重新核对")
+        for record_id in ids:
+            row = pending[record_id]
+            original = Parameter.model_validate({k: row[k] for k in Parameter.model_fields})
+            save_parameter(conn, store, original.model_copy(update={"confirmation": "confirmed"}))
+    return {"confirmed": len(ids)}
+
+
 class ParameterDecision(BaseModel):
     action: Literal["confirm", "correct", "withdraw"]
     replacement: Parameter | None = None

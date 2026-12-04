@@ -201,3 +201,21 @@ def test_remote_chat_cannot_use_server_model_quota(client, monkeypatch):
         assert local.post("/api/chat", json=payload).json()["llm_meta"]["fallback_reason"] == "upstream_llm"
     assert calls == ["env"]
 
+
+
+def test_confirm_selected_parameters(client):
+    path = "/api/merchant/" + client.post("/api/merchant").json()["store_id"] + "/model"
+    records = [{"key": "profile.seats", "source": "user_stated", "value": 19},
+               {"key": "hypothesis.forecast", "source": "simulation_assumption", "value": 20},
+               {"key": "profile.staff", "source": "user_stated", "value": 2}]
+    ids = [client.post(path, json=p).json()["record_id"] for p in records]
+    endpoint = path + "/confirm-selected"
+    assert TestClient(client.app).post(endpoint, json={"record_ids": ids}).status_code == 403
+    assert client.post(endpoint, json={"record_ids": ids[:2]}).json() == {"confirmed": 2}
+    assert client.post(endpoint, json={"record_ids": [ids[2], ids[0]]}).status_code == 409
+    rows = {r["key"]: r for r in client.get(path).json()["parameters"]}
+    for i, expected in enumerate(records):
+        row = rows[expected["key"]]
+        assert all(row[k] == v for k, v in expected.items())
+        assert row["confirmation"] == ("confirmed" if i < 2 else "pending")
+    assert len(client.get(path, params={"history": True}).json()["parameters"]) == 5

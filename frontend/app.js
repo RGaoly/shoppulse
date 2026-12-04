@@ -330,6 +330,20 @@ $('merchantStrategyForm').onsubmit = event => {
     await refreshStrategies();
   });
 };
+const parameterNames = {
+  'profile.floor_area_sqm': '店铺面积（平方米）', 'profile.seats': '座位数', 'profile.operators': '经营人员',
+  'hours.open_time': '开门时间', 'hours.close_time': '打烊时间', 'hours.menu_switch_time': '切换菜单时间',
+  display_change_baseline: '原陈列预估', display_change_forecast: '调整陈列后预估',
+  passersby: '路过人次', signboard_viewers: '看招牌人次', stopped: '驻足人次', purchased: '购买人次'
+};
+const parameterSources = {simulation_assumption: '模拟假设', user_stated: '用户提供', actual: '实际数据',
+  missing: '缺失', market_estimate: '市场估算'};
+function parameterText(record) {
+  const parts = record.key.split('.');
+  const name = parameterNames[record.key] || parameterNames[parts.at(-1)] || record.key;
+  const period = parts.slice(1, -1).join('.') || [record.valid_from, record.valid_through].filter(Boolean).join(' 至 ');
+  return [name, record.value ?? '缺失', period, parameterSources[record.source]].filter(v => v !== '').join(' · ');
+}
 async function refreshStrategies() {
   const list = $('strategyList');
   $('merchantEntry').hidden = current.data_mode !== 'merchant';
@@ -355,12 +369,49 @@ async function refreshStrategies() {
     row.append(accept);
     revisions.append(row);
   }
+  const pending = parameters.filter(record => record.confirmation === 'pending');
+  const choices = new Map();
+  const all = node('input');
+  all.type = 'checkbox';
+  const accept = node('button', '确认选中项（0）', 'btn sm');
+  const selection = () => [...choices].filter(([, box]) => box.checked).map(([id]) => id);
+  function updateSelection() {
+    const count = selection().length;
+    all.checked = count > 0 && count === pending.length;
+    all.indeterminate = count > 0 && count < pending.length;
+    accept.disabled = !count;
+    accept.textContent = '确认选中项（' + count + '）';
+  }
+  if (pending.length) {
+    const label = node('label');
+    label.append(all, ' 全选待确认项（' + pending.length + '） ');
+    all.onchange = () => {
+      for (const box of choices.values()) box.checked = all.checked;
+      updateSelection();
+    };
+    accept.onclick = () => perform(async () => {
+      const record_ids = selection();
+      if (!record_ids.length) return;
+      await post(path + '/model/confirm-selected', {record_ids});
+      await refreshStrategies();
+    });
+    revisions.append(label, accept);
+    updateSelection();
+  }
   for (const record of parameters) {
     const row = node('div', null, 'card-box');
-    row.append(node('p', record.key + ' · ' + (record.value ?? '缺失') +
-      ' · ' + (record.confirmation === 'confirmed' ? '已确认' : '待确认') + ' · ' + record.source));
-    for (const [action, label] of [['confirm', '确认'], ['correct', '修正'], ['withdraw', '撤销']]) {
-      if (action === 'confirm' && record.confirmation === 'confirmed') continue;
+    const text = parameterText(record);
+    if (record.confirmation === 'pending') {
+      const box = node('input'), label = node('label');
+      box.type = 'checkbox';
+      box.onchange = updateSelection;
+      choices.set(record.record_id, box);
+      label.append(box, ' ' + text + ' · 待确认');
+      row.append(label);
+    } else {
+      row.append(node('p', text + ' · 已确认'));
+    }
+    for (const [action, label] of [['correct', '修正'], ['withdraw', '撤销']]) {
       const button = node('button', label, 'btn sm');
       button.onclick = () => perform(async () => {
         const payload = {action};
@@ -372,7 +423,7 @@ async function refreshStrategies() {
             valid_through: record.valid_through, evidence,
             source: 'user_stated', value: /^-?\d+(?:\.\d+)?$/.test(text.trim()) ? Number(text) : text.trim()};
         }
-        if (!confirm(label + ' ' + record.key + '？')) return;
+        if (!confirm(label + ' ' + parameterText(record) + '？')) return;
         await post(path + '/model/' + record.record_id + '/decision', payload);
         await refreshStrategies();
       });
