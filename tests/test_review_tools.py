@@ -57,3 +57,17 @@ def test_ads_with_observed_negative_order_contribution_trigger_r001(sandbox):
     result = call(conn, store, "simulate_ads", start_date="2026-11-23", end_date="2026-11-29", budget_yuan=100.0)
     assert result["guardrail"]["decision"] == "blocked"
     assert any(hit["rule_id"] == "R001" and hit["actual"] < 0 for hit in result["guardrail"]["rule_hits"])
+
+
+def test_one_day_sales_are_restricted_for_trend_analysis(sandbox):
+    from backend.agent.planner import _trace_metadata
+    from backend.agent.tool_registry import Finish
+
+    conn, store = sandbox
+    result = call(conn, store, "get_store_sales_overview", start_date="2026-11-29",
+                  end_date="2026-11-29", channel="offline")
+    assert result["data"]["completed_orders"] > 0
+    args = Finish(intent="revenue_decline", status="completed", compliance="allowed", summary="核对样本。")
+    status, decision, rules, _ = _trace_metadata([result], args)
+    assert (status, decision) == ("partial", "restricted")
+    assert any(hit["rule_id"] == "R008" for hit in rules)

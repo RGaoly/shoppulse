@@ -231,6 +231,10 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
         if args.channel != "all" and args.channel not in store["active_channels"]:
             raise ValueError("INACTIVE_CHANNEL")
         out = tool_get_store_sales_overview(*scope, *dates, channel=args.channel, compare_to=args.compare_to, fault_tools=faults)
+        if out["data"]:
+            out["guardrail"] = evaluate_guardrails(
+                {"revenue_history_days": out["data"]["history_days_present"]}, check_profit=False,
+            )
         if out["data"] and args.channel != "all":
             for metric in ("dynamic_break_even_orders", "baseline_break_even_orders", "daily_operating_profit_fen", "total_ad_spend_fen"):
                 out["data"].pop(metric, None)
