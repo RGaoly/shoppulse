@@ -21,7 +21,7 @@ class Input(BaseModel):
 
 class Economics(Input):
     orders: Nonnegative
-    net_revenue_fen: Nonnegative
+    net_revenue_fen: Annotated[int, Field(ge=-100_000_000, le=100_000_000)]
     variable_cost_fen: Nonnegative
 
     def contribution(self):

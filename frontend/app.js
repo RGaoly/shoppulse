@@ -305,7 +305,7 @@ async function refreshStrategies() {
         const values = input.split(',').map(s=>s.trim());
         const [orders,revenue,cost,spend] = values.map(Number);
         if (values.length !== 4 || values.some(s=>!s) || !Number.isInteger(orders) ||
-            [orders,revenue,cost,spend].some(n=>!Number.isFinite(n)||n<0)) throw Error('实际结果无效');
+            !Number.isFinite(revenue) || [orders,cost,spend].some(n=>!Number.isFinite(n)||n<0)) throw Error('实际结果无效');
         const feedback = prompt('店主反馈');
         if (!feedback) return;
         const next_decision = prompt('后续：iterate（调整）/stop（停止）/repeat（重复）/insufficient_evidence（证据不足）');

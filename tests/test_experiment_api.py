@@ -2,8 +2,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 
-@pytest.mark.parametrize("stop_early", [False, True])
-def test_manual_closed_loop_with_hourly_observations(tmp_path, monkeypatch, stop_early):
+@pytest.mark.parametrize("stop_early, net_revenue_fen, contribution_fen", [
+    (False, 7800, 4600),
+    (True, 7800, 4600),
+    (False, -500, -3700),
+])
+def test_manual_closed_loop_with_hourly_observations(tmp_path, monkeypatch, stop_early, net_revenue_fen, contribution_fen):
     from backend.main import app
 
     monkeypatch.setenv("SHOPPULSE_DB_PATH", str(tmp_path / "experiment.sqlite3"))
@@ -41,7 +45,7 @@ def test_manual_closed_loop_with_hourly_observations(tmp_path, monkeypatch, stop
         exp = owner.post(confirm, json=plan).json()
         assert exp["status"] == "confirmed"
         run = path + f"/experiments/{exp['experiment_id']}"
-        outcome = {"totals": {"orders": 2, "net_revenue_fen": 7800, "variable_cost_fen": 3200},
+        outcome = {"totals": {"orders": 2, "net_revenue_fen": net_revenue_fen, "variable_cost_fen": 3200},
                    "actual_spend_fen": 400, "feedback": "现场观察记录", "next_decision": "iterate"}
         assert owner.post(run + "/results", json=outcome).status_code == 409
         assert owner.patch(run, json={"status": "running"}).json()["status"] == "running"
@@ -51,9 +55,9 @@ def test_manual_closed_loop_with_hourly_observations(tmp_path, monkeypatch, stop
         assert result["status"] == ("stopped" if stop_early else "completed")
         assert owner.post(run + "/results", json=outcome).status_code == 409
         evaluation = result["evaluation"]
-        assert evaluation["actual_incremental_profit_fen"] == 1600
-        assert evaluation["prediction_error_fen"] == -1300
-        assert evaluation["contribution_variance_fen"] - evaluation["spend_variance_fen"] == -1300
+        assert evaluation["actual_incremental_profit_fen"] == contribution_fen - 3000
+        assert evaluation["prediction_error_fen"] == contribution_fen - 5900
+        assert evaluation["contribution_variance_fen"] - evaluation["spend_variance_fen"] == contribution_fen - 5900
         model = owner.get(path + "/model").json()["parameters"]
-        assert any(p["record_id"] == evaluation["calibration_id"] and p["value"] == 2300 for p in model)
+        assert any(p["record_id"] == evaluation["calibration_id"] and p["value"] == contribution_fen / 2 for p in model)
         assert owner.get(path + "/strategies").json()["strategies"][0]["experiment"]["evaluation"] == evaluation
