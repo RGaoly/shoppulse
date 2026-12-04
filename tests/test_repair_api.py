@@ -180,3 +180,24 @@ def test_llm_providers_and_unconfigured_connection(client, monkeypatch):
     assert "sk-abc123456789" not in llm_client.redact_secrets("key=sk-abc123456789")
 
 
+def test_remote_chat_cannot_use_server_model_quota(client, monkeypatch):
+    from backend.agent import llm_client
+    from backend.main import app
+
+    monkeypatch.setenv("SHOPPULSE_LLM_PROVIDER", "deepseek")
+    monkeypatch.setenv("SHOPPULSE_LLM_API_KEY", "server-test-placeholder")
+    calls = []
+
+    def unavailable(config, *args, **kwargs):
+        calls.append(config["config_source"])
+        raise llm_client.LLMCallError("test transport", error_source="upstream_llm", request_url="")
+
+    monkeypatch.setattr(llm_client, "_post_chat_completions", unavailable)
+    payload = {"message": "这周生意怎么跌了？"}
+    assert client.post("/api/chat", json=payload).json()["llm_meta"]["fallback_reason"] == "llm_not_configured"
+    assert calls == []
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as local:
+        assert local.post("/api/chat", json=payload, headers={"Origin": "https://foreign.invalid"}).json()["llm_meta"]["fallback_reason"] == "llm_not_configured"
+        assert local.post("/api/chat", json=payload).json()["llm_meta"]["fallback_reason"] == "upstream_llm"
+    assert calls == ["env"]
+

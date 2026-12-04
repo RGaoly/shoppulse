@@ -95,6 +95,12 @@ def check_access(request, store_id):
         raise HTTPException(403, "该门店不属于当前浏览器会话")
 
 
+def can_use_server_key(request):
+    return (request.client is not None and request.client.host in ("127.0.0.1", "::1")
+            and request.url.hostname in ("localhost", "127.0.0.1", "::1")
+            and request.headers.get("origin") in (None, str(request.base_url).rstrip("/")))
+
+
 @app.exception_handler(RequestValidationError)
 async def invalid_parameter(request, exc):
     fields = [".".join(map(str, err["loc"][1:])) for err in exc.errors()]
@@ -206,11 +212,7 @@ def llm_providers():
 @app.post("/api/llm/test")
 def llm_test(request: Request, cfg: Optional[LLMConfig] = None):
     if not (cfg and cfg.api_key and cfg.api_key.strip()) and resolve_llm_config():
-        host = request.url.hostname
-        origin = request.headers.get("origin")
-        if (not request.client or request.client.host not in ("127.0.0.1", "::1")
-                or host not in ("localhost", "127.0.0.1", "::1")
-                or origin not in (None, str(request.base_url).rstrip("/"))):
+        if not can_use_server_key(request):
             raise HTTPException(403, "服务端 Key 的连通测试仅可在本机进行")
     return test_llm_connection(cfg.model_dump() if cfg else None)
 
@@ -290,6 +292,7 @@ def chat(request: Request, response: Response, req: ChatRequest, conn=Depends(da
             fault_tools=set(req.fault_tools) if req.data_mode == "sandbox" else set(),
             has_time_slot=req.has_time_slot, llm_config=req.llm_config.model_dump() if req.llm_config else None,
             owner_id=merchant_id(secret), session_id=req.session_id,
+            allow_server_key=can_use_server_key(request),
         )
     except ValueError as exc:
         if str(exc) == "SESSION_NOT_AVAILABLE":

@@ -109,7 +109,7 @@ def _trusted_endpoint(value: str) -> bool:
         return False
 
 
-def resolve_llm_config(override: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, str]]:
+def resolve_llm_config(override: Optional[Dict[str, Any]] = None, *, allow_server_key: bool = True) -> Optional[Dict[str, str]]:
     """Resolve OpenAI-compatible LLM config from per-request override or local .env / env vars.
 
     Never logs or persists API keys. Returns None if no API key is configured.
@@ -131,6 +131,8 @@ def resolve_llm_config(override: Optional[Dict[str, Any]] = None) -> Optional[Di
         return {"provider": provider, "api_key": user_key, "base_url": requested_url,
                 "model": model, "config_source": "session"}
 
+    if not allow_server_key:
+        return None
     provider = (os.environ.get("SHOPPULSE_LLM_PROVIDER") or "").strip().lower()
     api_key = ""
     for env_name, prov in (

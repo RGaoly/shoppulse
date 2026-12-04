@@ -633,8 +633,9 @@ def run_agent_turn(
     llm_config: Optional[Dict[str, Any]] = None,
     owner_id: str = "",
     session_id: Optional[str] = None,
+    allow_server_key: bool = True,
 ) -> Dict[str, Any]:
-    cfg = resolve_llm_config(llm_config)
+    cfg = resolve_llm_config(llm_config, allow_server_key=allow_server_key)
     store = get_store(conn, store_id, data_mode)
     if cfg and store:
         try:
