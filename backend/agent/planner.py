@@ -464,6 +464,16 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                 event["field"] = exc.field
                 tool_result = {"status": "error", "error_code": str(exc), "field": exc.field,
                                "correction": "evidence 须逐字摘自本轮原话，value 须出现在该摘录内。文本保留原文，勿翻译或概括；金额保留原单位。"}
+                if str(exc) == "OWNER_CONFIRMATION_REQUIRED":
+                    tool_result["correction"] = (
+                        "检查整批：本工具只能存待确认。把店主口述观察的 source 设为 user_stated，"
+                        "假设用 simulation_assumption，所有 confirmation 用 pending。"
+                    )
+                elif exc.field[-1] == "value" and args.entries[exc.field[1]].key.endswith("_fen"):
+                    tool_result["correction"] = (
+                        "当前字段单位是分。若引文按元报价，请同时把 key 的 _fen 改成 _yuan，"
+                        "value 直接用引文中的元数，不乘以一百。"
+                    )
             except SessionUnavailable:
                 raise
             except ValueError as exc:

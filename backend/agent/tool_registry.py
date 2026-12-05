@@ -428,8 +428,10 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
         if len(session.parameters) + len(args.entries) > 40:
             raise ValueError("PARAMETER_LIMIT")
         for index, entry in enumerate(args.entries):
-            if entry.confirmation != "pending" or entry.source == "actual":
-                raise ValueError("OWNER_CONFIRMATION_REQUIRED")
+            if entry.confirmation != "pending":
+                raise ParameterSourceError("OWNER_CONFIRMATION_REQUIRED", index, "confirmation")
+            if entry.source == "actual":
+                raise ParameterSourceError("OWNER_CONFIRMATION_REQUIRED", index, "source")
             if entry.source == "user_stated":
                 if not entry.evidence or entry.evidence not in user_text:
                     raise ParameterSourceError("SOURCE_QUOTE_REQUIRED", index, "evidence")
