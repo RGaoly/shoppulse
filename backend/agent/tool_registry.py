@@ -74,6 +74,11 @@ class ModelQuery(Args):
     limit: Annotated[int, Field(ge=1, le=40)] = 40
 
 
+class ObservationComparison(Args):
+    first_window: Annotated[str, Field(pattern=r"^hourly\.[a-z0-9_.]{1,90}$")]
+    second_window: Annotated[str, Field(pattern=r"^hourly\.[a-z0-9_.]{1,90}$")]
+
+
 class BundleItem(Args):
     sku: Annotated[str, Field(pattern=r"^sku_\d+$")]
     qty: Annotated[int, Field(ge=1, le=100)] = 1
@@ -131,7 +136,7 @@ class Finish(Args):
     status: Literal["completed", "partial", "needs_clarification"]
     compliance: Literal["allowed", "prohibited"]
     summary: Annotated[str, Field(min_length=1, max_length=1400)]
-    presentation: Literal["narrative", "receipt"] = Field("narrative", description="纯录入或读资料可选 receipt，服务端生成回执。建议、策略及解释须选 narrative。")
+    presentation: Literal["narrative", "receipt"] = Field("narrative", description="纯录入可选 receipt，读取及解释必须选 narrative，服务端生成回执。建议、策略及解释须选 narrative。")
     result_refs: Annotated[list[str], Field(max_length=16)] = Field(default_factory=list,
         description="选择回答所需的 number_refs 键，服务端会附上实际字段和数值。summary 可只写简短定性说明。")
     actions: Annotated[list[Action], Field(max_length=4)] = Field(default_factory=list)
@@ -143,6 +148,7 @@ CONTRACTS = {
     "get_douyin_local_funnel": (Funnel, "查询抖音漏斗，或查询包含指定 SKU 的订单经济指标；商品级曝光等不可用。"),
     "get_campus_and_market_context": (Dates, "只读取门店已导入的天气和商圈数据，不查询实时天气。"),
     "list_catalog": (Catalog, "取得当前门店的商品名、短期 SKU 引用、售价、成本与可售状态。"),
+    "compare_attention_rates": (ObservationComparison, "按两段已保存的现场计数计算看向店内人次/路过人次和百分点差。先读取 hourly 记录，窗口参数填去掉指标后缀的共同键前缀。只解释汇总，不推算逐人转化。"),
     "get_business_model": (ModelQuery, "读取本店事实与假设；可按 key_prefix 或生效日期 on_date 筛选。有 next_offset 时继续翻页。"),
     "record_merchant_parameters": (ModelUpdate, "记录有来源和适用周期的档案、SKU、小时观察、成本、渠道或待验证假设。同一观察窗口的汇总计数用 hourly. 前缀和独立字段存储，时段写在键或证据中；假设用 hypothesis.。用户陈述的 evidence 必须是本轮原文，不能自称已确认或实际账本。"),
     "simulate_strategy": (Strategy, "根据同等时段的基线与预测总订单、扣优惠后收入、变动成本和额外预算（分）算增量利润并保存候选。须引用本店已保存的参数 record_id；预测是假设。单个观测窗口不能代表全天；阐明限制。不能确认、执行或录入实际值。"),
@@ -203,6 +209,56 @@ def outbound_parameters(records, *, include_ids=False):
                 filtered["estimate_range"] = None
         public.append(filtered)
     return public
+
+
+def observation_window_label(prefix):
+    compact = re.fullmatch(r"hourly\.(\d{8})_([01]\d|2[0-3])([01]\d|2[0-3])", prefix)
+    if compact:
+        day, start, end = compact.groups()
+        return f"{day[:4]}-{day[4:6]}-{day[6:]} {start}:00–{end}:00"
+    return prefix.removeprefix("hourly.")
+
+
+def compare_attention_rates(records, first, second):
+    if first == second:
+        raise ValueError("DISTINCT_WINDOWS_REQUIRED")
+    windows = []
+    for prefix in (first, second):
+        counts = {}
+        dates = set()
+        for row in records:
+            if not row["key"].startswith((prefix + "_", prefix + ".")):
+                continue
+            suffix = row["key"][len(prefix) + 1:]
+            if suffix in {"look_in", "signboard_viewers", "attention", "noticed"}:
+                field = "attention"
+            elif suffix in {"footfall", "passersby", "passers_by", "passers"}:
+                field = "footfall"
+            else:
+                continue
+            if field in counts:
+                raise ValueError("AMBIGUOUS_OBSERVATION_WINDOW")
+            counts[field] = row["value"]
+            dates.add((row.get("valid_from"), row.get("valid_through")))
+        if set(counts) != {"attention", "footfall"} or len(dates) != 1:
+            raise ValueError("INCOMPLETE_OBSERVATION_WINDOW")
+        if (any(type(v) not in (int, float) for v in counts.values())
+                or counts["footfall"] <= 0 or not 0 <= counts["attention"] <= counts["footfall"]):
+            raise ValueError("INVALID_OBSERVATION_COUNTS")
+        windows.append({"window": prefix, **counts, "attention_rate": counts["attention"] / counts["footfall"]})
+    difference = windows[1]["attention_rate"] - windows[0]["attention_rate"]
+    lines = [f"{observation_window_label(w['window'])} 看向店内 {w['attention']:g} 人次，"
+             f"门外客流 {w['footfall']:g} 人次，关注率 {w['attention_rate']:.2%}" for w in windows]
+    comparison = "；".join(lines) + "。"
+    if difference:
+        higher = second if difference > 0 else first
+        comparison += f"{observation_window_label(higher)} 较高，相差 {abs(difference) * 100:.2f} 个百分点。"
+    else:
+        comparison += "两个窗口关注率相同，相差 0.00 个百分点。"
+    comparison += "驻足后购买的概率无法从汇总人次推算。要估计它，需记录同一批驻足者中有多少人随后购买。"
+    return {"comparison": comparison, "first": windows[0], "second": windows[1], "absolute_gap_points": abs(difference) * 100,
+            "higher_window": second if difference > 0 else first if difference < 0 else "equal",
+            "basis": "时段汇总人次，无法据此计算驻足者后续购买的概率"}
 
 
 def _quoted_numbers(quote):
@@ -324,6 +380,11 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
             **{k: v for k, v in row.items() if k not in ("sku_id", "sku_name")},
             "sku_name": minimize_text(row["sku_name"], 80),
         } for alias, row in _catalog(conn, store).items()}})
+    if name == "compare_attention_rates":
+        if store["data_mode"] != "merchant":
+            raise ValueError("MERCHANT_MODE_REQUIRED")
+        rows = outbound_parameters(parameters(conn, store["store_id"]))
+        return _result(compare_attention_rates(rows, args.first_window, args.second_window))
     if name == "get_business_model":
         if args.on_date and date.fromisoformat(args.on_date).isoformat() != args.on_date:
             raise ValueError("INVALID_DATE_RANGE")

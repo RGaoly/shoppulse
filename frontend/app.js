@@ -521,6 +521,16 @@ function sendPrompt(text) {
       });
       row.append(node('span',a.title),btn); box.append(row);
     }
+    const records = (d.findings || []).filter(f => f.record_key && f.metric.endsWith('.value'));
+    if (records.length) {
+      const evidence = node('details');
+      evidence.append(node('summary', '查看引用的门店记录'));
+      for (const f of records) {
+        const status = f.confirmation === 'confirmed' ? '已确认' : '待确认';
+        evidence.append(node('p', f.record_key + ' · ' + f.value + ' · ' + status));
+      }
+      box.append(evidence);
+    }
     if (d.agent_trace?.length) {
       const diagnostics = node('details');
       const reason = d.llm_meta?.fallback_reason;

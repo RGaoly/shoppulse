@@ -91,3 +91,18 @@ def test_model_query_can_retrieve_old_dated_observations(sandbox):
     filtered = call(conn, store, "get_business_model", key_prefix="hourly.", on_date="2026-11-01")["data"]
     assert [record["record_id"] for record in filtered["parameters"]] == [old]
     assert call(conn, store, "get_business_model", key_prefix="hourly.", on_date="2026-11-02")["data"]["parameters"] == []
+
+
+def test_attention_comparison_preserves_windows_and_denominators():
+    from backend.agent.tool_registry import compare_attention_rates
+    a, b = "hourly.20261204_1516", "hourly.20261204_2021"
+    rows = [{"key": f"{w}_{metric}", "value": v} for w, counts in [(a, (350, 30, 3)), (b, (2000, 600, 20))]
+            for metric, v in zip(("footfall", "look_in", "dwell_gt3s"), counts)]
+    result = compare_attention_rates(rows, b, a)
+    assert result["first"]["attention_rate"] == .3 and result["higher_window"] == b
+    assert "21.43 个百分点" in result["comparison"] and "8.57%" in result["comparison"]
+    rows[0]["value"] = 0
+    with pytest.raises(ValueError, match="INVALID_OBSERVATION_COUNTS"):
+        compare_attention_rates(rows, a, b)
+    with pytest.raises(ValueError, match="INCOMPLETE_OBSERVATION_WINDOW"):
+        compare_attention_rates(rows[1:], a, b)
