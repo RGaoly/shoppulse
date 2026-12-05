@@ -56,7 +56,7 @@ PROVIDER_PRESETS: Dict[str, Dict[str, str]] = {
 }
 
 _SECRET_PATTERN = re.compile(r"(sk-[A-Za-z0-9_\-]{6,}|Bearer\s+[A-Za-z0-9_\-\.]{6,})", re.IGNORECASE)
-_CONTACT_PATTERN = re.compile(r"(?<!\d)(?:\+?86[ -]?)?1[3-9]\d{9}(?!\d)|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
+_CONTACT_PATTERN = re.compile(r"(?<!\d)(?:\+?86[ -]?)?1[3-9]\d{9}(?!\d)|(?<![\w.+-])[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
 
 
 def redact_secrets(text: str) -> str:

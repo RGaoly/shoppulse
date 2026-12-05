@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.agent.llm_client import minimize_text
+from backend.core.documents import search_documents
 from backend.core.experiments import Strategy, list_strategies, make_strategy, validate_evidence
 from backend.core.finance import compute_dynamic_break_even, yuan_to_fen
 from backend.core.guardrails import evaluate_guardrails
@@ -72,6 +73,12 @@ class ModelQuery(Args):
     on_date: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")] | None = None
     offset: Annotated[int, Field(ge=0)] = 0
     limit: Annotated[int, Field(ge=1, le=40)] = 40
+
+
+class DocumentSearch(Args):
+    terms: Annotated[list[Annotated[str, Field(min_length=1, max_length=60)]], Field(max_length=8)] = Field(default_factory=list)
+    document_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+    offset: Annotated[int, Field(ge=0)] = 0
 
 
 class ObservationComparison(Args):
@@ -148,6 +155,7 @@ CONTRACTS = {
     "get_douyin_local_funnel": (Funnel, "查询抖音漏斗，或查询包含指定 SKU 的订单经济指标；商品级曝光等不可用。"),
     "get_campus_and_market_context": (Dates, "只读取门店已导入的天气和商圈数据，不查询实时天气。"),
     "list_catalog": (Catalog, "取得当前门店的商品名、短期 SKU 引用、售价、成本与可售状态。"),
+    "search_store_documents": (DocumentSearch, "查本店已授权文档。terms 填多个短关键词，匹配越多越靠前。也可指定 document_id、不填词按顺序阅读正文，next_offset 用于继续。返回文档名、段落和原文。"),
     "compare_attention_rates": (ObservationComparison, "按两段已保存的现场计数计算看向店内人次/路过人次和百分点差。先读取 hourly 记录，窗口参数填去掉指标后缀的共同键前缀。只解释汇总，不推算逐人转化。"),
     "get_business_model": (ModelQuery, "读取本店事实与假设；可按 key_prefix 或生效日期 on_date 筛选。有 next_offset 时继续翻页。"),
     "record_merchant_parameters": (ModelUpdate, "记录有来源和适用周期的档案、SKU、小时观察、成本、渠道或待验证假设。同一观察窗口的汇总计数用 hourly. 前缀和独立字段存储，时段写在键或证据中；假设用 hypothesis.。用户陈述的 evidence 必须是本轮原文，不能自称已确认或实际账本。"),
@@ -380,6 +388,10 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
             **{k: v for k, v in row.items() if k not in ("sku_id", "sku_name")},
             "sku_name": minimize_text(row["sku_name"], 80),
         } for alias, row in _catalog(conn, store).items()}})
+    if name == "search_store_documents":
+        if store["data_mode"] != "merchant":
+            raise ValueError("MERCHANT_MODE_REQUIRED")
+        return _result(search_documents(conn, store["store_id"], args.terms, args.document_id, args.offset))
     if name == "compare_attention_rates":
         if store["data_mode"] != "merchant":
             raise ValueError("MERCHANT_MODE_REQUIRED")

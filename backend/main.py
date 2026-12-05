@@ -32,7 +32,7 @@ from backend.agent.llm_client import (
     test_llm_connection,
 )
 from backend.agent.orchestrator import run_agent_turn, run_offline_turn
-from backend.core import experiments
+from backend.core import documents, experiments
 from backend.core.model import Parameter, parameters, save_parameter
 from backend.core.db import (
     ROOT_DIR,
@@ -496,6 +496,48 @@ def require_merchant(request, conn, store_id):
     if not store:
         raise HTTPException(404, "未找到真实商户门店")
     return store
+
+
+@app.post("/api/merchant/{store_id}/documents/preview")
+async def preview_document(request: Request, store_id: str, file: UploadFile = File(...), conn=Depends(database)):
+    require_merchant(request, conn, store_id)
+    payload = await file.read(documents.MAX_BYTES + 1)
+    if len(payload) > documents.MAX_BYTES:
+        raise HTTPException(413, "每份文档最多 10 MB")
+    try:
+        return {"text": documents.extract_text(file.filename or "", payload)}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+class AuthorizedDocument(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    text: str = Field(min_length=1, max_length=documents.MAX_BYTES)
+    allow_model_access: Literal[True]
+
+
+@app.post("/api/merchant/{store_id}/documents")
+def authorize_document(request: Request, store_id: str, doc: AuthorizedDocument, conn=Depends(database)):
+    require_merchant(request, conn, store_id)
+    try:
+        return {"id": documents.save_document(conn, store_id, doc.title, doc.text)}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/merchant/{store_id}/documents")
+def merchant_documents(request: Request, store_id: str, conn=Depends(database)):
+    require_merchant(request, conn, store_id)
+    return {"documents": documents.list_documents(conn, store_id)}
+
+
+@app.delete("/api/merchant/{store_id}/documents/{doc_id}")
+def remove_document(request: Request, store_id: str, doc_id: str, conn=Depends(database)):
+    require_merchant(request, conn, store_id)
+    with conn:
+        if not conn.execute("DELETE FROM merchant_documents WHERE store_id=? AND id=?", (store_id, doc_id)).rowcount:
+            raise HTTPException(404, "未找到本店文档")
+    return {"removed": True}
 
 
 @app.get("/api/merchant/{store_id}/model")

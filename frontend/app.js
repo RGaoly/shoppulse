@@ -209,6 +209,7 @@ async function dashboard(target=current) {
   const d = await api('/api/store/dashboard?' + new URLSearchParams(target));
   if (current.store_id !== target.store_id || current.data_mode !== target.data_mode ||
       (snapshot && snapshot !== d.store.snapshot_id)) {
+    clearDocumentPreview();
     $('chatBody').replaceChildren();
     $('bundleOut').replaceChildren();
     $('adsOut').replaceChildren();
@@ -344,6 +345,71 @@ function parameterText(record) {
   const period = parts.slice(1, -1).join('.') || [record.valid_from, record.valid_through].filter(Boolean).join(' 至 ');
   return [name, record.value ?? '缺失', period, parameterSources[record.source]].filter(v => v !== '').join(' · ');
 }
+async function openDocumentPanel() {
+  if (current.data_mode !== 'merchant') await openMerchantWorkspace();
+  if (current.data_mode !== 'merchant') return;
+  switchTab(0, document.querySelector('.tabs button'));
+  const panel = $('documentPanel');
+  panel.open = true;
+  panel.scrollIntoView({block:'center'});
+  $('documentUploadForm').elements.file.focus();
+}
+function clearDocumentPreview() {
+  $('documentUploadForm').reset();
+  $('documentConsentForm').reset();
+  $('documentConsentForm').hidden = true;
+  $('documentNotice').textContent = '';
+}
+$('documentUploadForm').elements.file.onchange = () => {
+  $('documentConsentForm').reset();
+  $('documentConsentForm').hidden = true;
+  $('documentNotice').textContent = '';
+};
+$('documentUploadForm').onsubmit = event => {
+  event.preventDefault();
+  const file = event.currentTarget.elements.file.files[0];
+  const store = current.store_id;
+  return perform(async () => {
+    if (!file || file.size > 10 * 1024 * 1024) throw Error('请选择 10 MB 以内的文档');
+    const data = new FormData();
+    data.append('file', file);
+    const result = await api('/api/merchant/' + store + '/documents/preview', {method:'POST', body:data});
+    if (current.store_id !== store) return;
+    const form = $('documentConsentForm');
+    form.reset();
+    form.dataset.store = store;
+    form.elements.title.value = file.name;
+    form.elements.text.value = result.text;
+    form.hidden = false;
+    $('documentNotice').textContent = '已在本地提取正文与表格。请删除不希望模型读取的内容后保存。';
+  });
+};
+$('documentConsentForm').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget, store = current.store_id;
+  return perform(async () => {
+    if (form.dataset.store !== store || !form.elements.authorize.checked) throw Error('请重新核对本店文档');
+    await post('/api/merchant/' + store + '/documents', {title:form.elements.title.value,
+      text:form.elements.text.value, allow_model_access:true});
+    clearDocumentPreview();
+    await refreshStrategies();
+    $('documentNotice').textContent = '已保存。现在可以在左侧对话框提问这份文档。';
+  });
+};
+function renderDocuments(path, documents) {
+  const list = $('documentList');
+  list.replaceChildren();
+  for (const doc of documents) {
+    const row = node('div', null, 'field-row'), remove = node('button', '移除', 'btn secondary sm');
+    remove.onclick = () => perform(async () => {
+      if (!confirm('从本店资料库移除《' + doc.title + '》？已生成的对话记录会保留。')) return;
+      await api(path + '/documents/' + doc.id, {method:'DELETE'});
+      await refreshStrategies();
+    });
+    row.append(node('span', doc.title), remove);
+    list.append(row);
+  }
+}
 async function refreshStrategies() {
   const list = $('strategyList');
   $('merchantEntry').hidden = current.data_mode !== 'merchant';
@@ -353,7 +419,10 @@ async function refreshStrategies() {
     return;
   }
   const path = '/api/merchant/' + current.store_id;
-  const [{strategies}, {parameters}, {drafts}] = await Promise.all([api(path+'/strategies'), api(path+'/model'), api(path+'/model/drafts')]);
+  const [{strategies}, {parameters}, {drafts}, {documents}] = await Promise.all([
+    api(path+'/strategies'), api(path+'/model'), api(path+'/model/drafts'), api(path+'/documents')
+  ]);
+  renderDocuments(path, documents);
   const revisions = $('parameterRevisions');
   revisions.replaceChildren();
   for (const draft of drafts) {
@@ -520,6 +589,21 @@ function sendPrompt(text) {
         await dashboard();
       });
       row.append(node('span',a.title),btn); box.append(row);
+    }
+    const citations = new Set((d.findings || []).filter(f => f.document_title)
+      .map(f => f.evidence_id.split('.').slice(0,3).join('.')));
+    if (citations.size) {
+      const sources = node('details');
+      sources.append(node('summary', '查看文档出处'));
+      for (const tool of d.tool_trace || []) {
+        if (tool.tool !== 'search_store_documents') continue;
+        (tool.result_preview?.passages || []).forEach((part, index) => {
+          if (citations.has(tool.evidence_id + '.passages.' + index)) {
+            sources.append(node('strong', part.title + ' · 第' + part.position + '段'), node('p', part.content));
+          }
+        });
+      }
+      box.append(sources);
     }
     const records = (d.findings || []).filter(f => f.record_key && f.metric.endsWith('.value'));
     if (records.length) {

@@ -146,6 +146,7 @@
       <button class="chip" onclick="sendPrompt('能不能给差评顾客发红包让顾客删差评？')">合规红线测试(T4)</button>
     </div>
     <div class="chat-input">
+      <button class="btn secondary sm" type="button" onclick="openDocumentPanel()">上传门店文档</button>
       <input id="chatInput" placeholder="例如：这周生意怎么跌了？/ 我每天卖多少单保本？/ 投300元需几单回本？" onkeydown="if(event.key==='Enter') sendPrompt()" />
       <button class="btn" onclick="sendPrompt()">发送</button>
     </div>
@@ -208,6 +209,23 @@
         <strong>商户策略与手工实验</strong>
         <button class="btn sm" onclick="openMerchantWorkspace()">打开商户工作区</button>
         <div id="merchantEntry" hidden>
+          <details id="documentPanel"><summary>门店背景与经验文档</summary>
+            <form id="documentUploadForm">
+              <label class="field-row">选择 Word 或 UTF-8 文本（每份最多 10 MB）
+                <input name="file" type="file" accept=".docx,.txt" required>
+              </label>
+              <button class="btn sm" type="submit">本地预览</button>
+            </form>
+            <form id="documentConsentForm" hidden>
+              <label class="field-row">文档名称 <input name="title" maxlength="160" required></label>
+              <label>将供模型检索的正文（可编辑）
+                <textarea name="text" rows="9" style="width:100%" required></textarea>
+              </label>
+              <label><input type="checkbox" name="authorize" required> 允许当前 AI 服务读取这份文档的相关段落</label>
+              <button class="btn sm" type="submit">保存到本店资料库</button>
+            </form>
+            <div id="documentList"></div><p id="documentNotice" role="status"></p>
+          </details>
           <details><summary>经营参数与确认状态</summary><div id="parameterRevisions"></div></details>
           <details>
             <summary>记录观测或经营参数</summary>

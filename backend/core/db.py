@@ -28,7 +28,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     migrate_db(conn)
 
 
-MIGRATIONS = {3: "003_model", 4: "004_experiments", 5: "005_drafts"}
+MIGRATIONS = {3: "003_model", 4: "004_experiments", 5: "005_drafts", 6: "006_documents"}
 
 
 def migrate_db(conn: sqlite3.Connection, target: int | None = None) -> None:
