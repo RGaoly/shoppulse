@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from backend.core.db import get_store, now_iso
 from backend.core.experiments import save_strategy
+from backend.core.goals import insert_goal
 from backend.core.model import save_parameter
 
 
@@ -25,6 +26,7 @@ class AgentSession:
     changes: dict = field(default_factory=dict)
     parameters: list = field(default_factory=list)
     strategies: list = field(default_factory=list)
+    goals: list = field(default_factory=list)
 
     @property
     def scope(self):
@@ -77,6 +79,10 @@ class AgentSession:
                 save_parameter(conn, store, parameter, self.session_id)
             for strategy in self.strategies:
                 save_strategy(conn, store, strategy)
+            for goal in self.goals if self.data_source == "merchant" else ():
+                insert_goal(conn, store, self.owner_id, self.session_id,
+                            {key: value for key, value in goal.items() if key not in {"goal_id", "version", "status"}},
+                            goal_id=goal["goal_id"], status="pending")
             conn.execute("INSERT INTO agent_turn_evidence VALUES (?, ?, ?, ?, ?)",
                          (uuid.uuid4().hex, self.session_id, self.snapshot_id,
                           json.dumps(evidence, ensure_ascii=False), now_iso()))

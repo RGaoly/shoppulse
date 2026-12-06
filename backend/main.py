@@ -32,7 +32,9 @@ from backend.agent.llm_client import (
     test_llm_connection,
 )
 from backend.agent.orchestrator import run_agent_turn, run_offline_turn
+from backend.agent.tool_registry import OwnerGoal, _goal_payload
 from backend.core import documents, experiments
+from backend.core.goals import current_goals, goal_history, insert_goal, public_goal
 from backend.core.model import Parameter, parameters, save_parameter
 from backend.core.db import (
     ROOT_DIR,
@@ -639,6 +641,43 @@ def decide_parameter(request: Request, store_id: str, record_id: str, decision: 
 
 class ExperimentStatus(BaseModel):
     status: Literal["running", "stopped"]
+
+
+class GoalDecision(BaseModel):
+    action: Literal["confirm", "revoke", "correct"]
+    replacement: OwnerGoal | None = None
+
+
+@app.get("/api/merchant/{store_id}/goals")
+def get_goals(request: Request, store_id: str, history: bool = False, conn=Depends(database)):
+    require_merchant(request, conn, store_id)
+    goals = current_goals(conn, store_id, include_revoked=history)
+    if history:
+        return {"goals": [public_goal(goal) | {"history": goal_history(conn, store_id, goal["goal_id"])} for goal in goals]}
+    return {"goals": [public_goal(goal) for goal in goals]}
+
+
+@app.post("/api/merchant/{store_id}/goals/{goal_id}/decision")
+def decide_goal(request: Request, store_id: str, goal_id: str, decision: GoalDecision, conn=Depends(database)):
+    def revise(store):
+        current = next((goal for goal in current_goals(conn, store_id, include_revoked=True) if goal["goal_id"] == goal_id), None)
+        if current is None or current["status"] == "revoked":
+            raise ValueError("GOAL_NOT_FOUND")
+        if decision.action == "correct":
+            if decision.replacement is None:
+                raise ValueError("GOAL_REPLACEMENT_REQUIRED")
+            payload = _goal_payload(decision.replacement, decision.replacement.source_quote)
+            status = "pending"
+        elif decision.replacement is not None:
+            raise ValueError("GOAL_REPLACEMENT_NOT_ALLOWED")
+        else:
+            payload = {key: value for key, value in current.items()
+                       if key not in {"goal_id", "version", "status", "recorded_at", "snapshot_id", "session_id"}}
+            status = "confirmed" if decision.action == "confirm" else "revoked"
+        return public_goal(insert_goal(conn, store, merchant_id(request.cookies.get("shop_session")), None,
+                                       payload, goal_id=goal_id, status=status))
+
+    return strategy_mutation(request, conn, store_id, revise)
 
 
 @app.get("/api/merchant/{store_id}/strategies")

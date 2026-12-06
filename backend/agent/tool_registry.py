@@ -1,6 +1,8 @@
 import re
-from datetime import date
-from decimal import Decimal
+import uuid
+from datetime import date, datetime
+from decimal import Decimal, ROUND_CEILING
+from zoneinfo import ZoneInfo
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -9,6 +11,7 @@ from backend.agent.llm_client import minimize_text
 from backend.core.documents import search_documents
 from backend.core.experiments import Strategy, list_strategies, make_strategy, validate_evidence
 from backend.core.finance import compute_dynamic_break_even, yuan_to_fen
+from backend.core.goals import assess_timing, current_goals, find_conflicts, observation_dates
 from backend.core.guardrails import evaluate_guardrails
 from backend.core.model import Parameter, parameters
 from backend.core.tools import (
@@ -119,6 +122,26 @@ class StoreBreakEven(Args):
     planned_daily_ad_spend_yuan: Money | None = None
 
 
+class OwnerGoal(Args):
+    source_quote: Annotated[str, Field(min_length=1, max_length=500)]
+    period_text: Annotated[str, Field(min_length=1, max_length=40)]
+    weekdays_only: bool = False
+    window_start: Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")] | None = None
+    window_end: Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")] | None = None
+    target_orders: Annotated[int, Field(ge=1, le=1_000_000)] | None = None
+    target_order_scope: Literal["period", "per_day"] | None = None
+    target_incremental_profit_yuan: SignedMoney | None = None
+    profit_scope: Literal["per_day", "period"] | None = None
+    no_loss: bool = False
+    budget_yuan: Money | None = None
+    labor: Literal["unspecified", "no_additional_staff"] = "unspecified"
+    constraints: Annotated[list[Annotated[str, Field(min_length=1, max_length=80)]], Field(max_length=4)] = Field(default_factory=list)
+
+
+class EvaluateGoal(StoreBreakEven):
+    goal_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9]{1,40}$")]
+
+
 class RememberFact(Args):
     field: str
     value: SignedMoney
@@ -142,7 +165,7 @@ class Finish(Args):
                     "bundle_or_pricing", "inventory_check", "clarification_needed", "business_advice"]
     status: Literal["completed", "partial", "needs_clarification"]
     compliance: Literal["allowed", "prohibited"]
-    summary: Annotated[str, Field(min_length=1, max_length=1400)]
+    summary: Annotated[str, Field(min_length=1, max_length=2400)]
     presentation: Literal["narrative", "receipt"] = Field("narrative", description="纯录入可选 receipt，读取及解释必须选 narrative，服务端生成回执。建议、策略及解释须选 narrative。")
     result_refs: Annotated[list[str], Field(max_length=16)] = Field(default_factory=list,
         description="选择回答所需的 number_refs 键，服务端会附上实际字段和数值。summary 可只写简短定性说明。")
@@ -164,6 +187,8 @@ CONTRACTS = {
     "simulate_bundle": (Bundle, "按给定 SKU、渠道费率、包材和优惠计算假设促销方案，不执行。"),
     "simulate_ads": (Ads, "以该店抖音核销贡献利润和指定预算算保本或假设广告场景，不执行。"),
     "simulate_store_break_even": (StoreBreakEven, "从已知经营模型或显式假设推算日保本线，不写入账本。"),
+    "register_owner_goal": (OwnerGoal, "把店主本轮原话整理成待确认目标。source_quote 必须是本轮原文，每个数字、时段和约束都要出现在引文里。只保存为 pending，不能确认，也不能执行。"),
+    "evaluate_owner_goal": (EvaluateGoal, "按已保存的待确认目标计算时段、数据缺口、保本和目标缺口。缺销售流水、固定成本或单均贡献时保持未知。假设必须在本轮原话里角色相符；不要沿用上一轮没再说的费率，不要把预算或目标利润当成成本。"),
     "remember_business_fact": (RememberFact, "只记录本轮店主明确陈述的数值或假设，source_quote 必须原文，金额默认元；incremental_ratio 为小数。"),
     "finish_turn": (Finish, "提交结论。每个数值必须用 [[e1.metric]] 形式引用实际提供的证据键，禁止手写数字。推广或投广动作必须引用方案证据 ID。"),
 }
@@ -337,6 +362,159 @@ def _remember(session, args, user_text):
     return _result({"field": args.field, "basis": args.basis, "value": args.value})
 
 
+_LABOR_PHRASES = ("不加人", "不加员工", "不增加人", "不要加人", "不招人", "人手不增加", "不增加人手")
+
+
+def _accept_scenario(conn, store, args, user_text):
+    supplied = args.model_dump(exclude_none=True)
+    supplied.pop("goal_id", None)
+    stored_basis = {}
+    current_date = date.today().isoformat()
+    confirmed = [p for p in parameters(conn, store["store_id"]) if p["confirmation"] == "confirmed"
+                 and p["snapshot_id"] == store["snapshot_id"] and type(p["value"]) in (int, float)
+                 and (not p["valid_from"] or p["valid_from"] <= current_date)
+                 and (not p["valid_through"] or p["valid_through"] >= current_date)]
+    scenario_fields = set(_ROLE_MARK) | {"operating_days_per_month"}
+    for field, value in supplied.items():
+        if field not in scenario_fields:
+            continue
+        if _scenario_quote_supports(field, value, user_text):
+            continue
+        matches = [p for p in confirmed if p["key"].split(".")[-1] == field]
+        if len(matches) == 1 and value == matches[0]["value"]:
+            stored_basis[field] = matches[0]["source"]
+            continue
+        if field == "planned_daily_ad_spend_yuan" and value == 0 and store["planned_daily_ad_spend_fen"] == 0:
+            args = args.model_copy(update={field: None})
+            continue
+        raise ValueError("UNSUPPORTED_SCENARIO_INPUT")
+    return args, stored_basis
+
+
+def _goal_payload(args, user_text):
+    quote = args.source_quote.strip()
+    if not quote or quote not in user_text or args.period_text not in quote:
+        raise ValueError("GOAL_QUOTE_MISMATCH")
+    if (args.window_start is None) != (args.window_end is None):
+        raise ValueError("INVALID_GOAL_WINDOW")
+    for clock in (args.window_start, args.window_end):
+        if clock and clock not in quote:
+            raise ValueError("GOAL_QUOTE_MISMATCH")
+    if args.weekdays_only and "工作日" not in quote:
+        raise ValueError("GOAL_QUOTE_MISMATCH")
+    if args.no_loss and "不亏" not in quote:
+        raise ValueError("GOAL_QUOTE_MISMATCH")
+    if args.labor == "no_additional_staff" and not any(phrase in quote for phrase in _LABOR_PHRASES):
+        raise ValueError("GOAL_QUOTE_MISMATCH")
+    for constraint in args.constraints:
+        if constraint not in quote:
+            raise ValueError("GOAL_QUOTE_MISMATCH")
+    if (args.target_orders is None) != (args.target_order_scope is None):
+        raise ValueError("GOAL_SCOPE_REQUIRED")
+    if (args.target_incremental_profit_yuan is None) != (args.profit_scope is None):
+        raise ValueError("GOAL_SCOPE_REQUIRED")
+    if args.target_orders is None and args.target_incremental_profit_yuan is None and not args.no_loss and args.budget_yuan is None:
+        raise ValueError("GOAL_TARGET_REQUIRED")
+    for field in ("target_orders", "target_incremental_profit_yuan", "budget_yuan"):
+        value = getattr(args, field)
+        if value is not None and Decimal(str(value)) not in _quoted_numbers(quote):
+            raise ValueError("GOAL_QUOTE_MISMATCH")
+    payload = args.model_dump()
+    payload["source_quote"] = quote
+    payload["execution"] = "awaiting_owner"
+    return payload
+
+
+def _active_goal(session, conn, store, goal_id):
+    for goal in session.goals:
+        if goal["goal_id"] == goal_id:
+            return goal
+    for goal in current_goals(conn, store["store_id"]):
+        if goal["goal_id"] == goal_id:
+            return goal
+    raise ValueError("UNKNOWN_GOAL")
+
+
+def goal_budget_fen(session, conn, store):
+    goals = [goal for goal in [*session.goals, *current_goals(conn, store["store_id"])]
+             if goal.get("budget_yuan") is not None and goal.get("status", "pending") != "revoked"]
+    if not goals:
+        return None
+    return min(yuan_to_fen(goal["budget_yuan"]) for goal in goals)
+
+
+def _evaluate_goal(conn, store, session, args, user_text):
+    if store["data_mode"] != "merchant":
+        raise ValueError("MERCHANT_MODE_REQUIRED")
+    goal = _active_goal(session, conn, store, args.goal_id)
+    args, stored_basis = _accept_scenario(conn, store, args, user_text)
+    result = _break_even(store, session, args)
+    data = result["data"]
+    data["input_basis"].update(stored_basis)
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    records = parameters(conn, store["store_id"])
+    hours = {row["key"].split(".")[-1]: row["value"] for row in records
+             if row["key"] in {"hours.open_time", "hours.close_time", "hours.menu_switch"}
+             and isinstance(row["value"], str)}
+    timing = assess_timing(today, hours, {"start": goal.get("window_start"), "end": goal.get("window_end")},
+                           weekdays_only=bool(goal.get("weekdays_only")))
+    sales = conn.execute("SELECT COUNT(*) FROM orders_fact WHERE store_id=?", (store["store_id"],)).fetchone()[0]
+    passages = [dict(row) for row in conn.execute(
+        """SELECT d.title AS title, p.position AS position, p.content AS content
+           FROM merchant_documents d JOIN merchant_document_passages p ON p.document_id = d.id
+           WHERE d.store_id=? ORDER BY p.position LIMIT 40""",
+        (store["store_id"],),
+    )]
+    missing = list(result["missing_fields"])
+    blocked = []
+    if not sales:
+        missing.append("sales_history")
+        blocked.append("order_gap")
+    contribution = (data.get("scenario_inputs") or {}).get("avg_contribution_profit_yuan")
+    if goal.get("target_incremental_profit_yuan") is not None and not contribution:
+        blocked.append("orders_from_profit")
+        if "avg_contribution_profit_yuan" not in missing:
+            missing.append("avg_contribution_profit_yuan")
+    if data.get("daily_break_even_revenue_fen") is None and "monthly_fixed_cost_yuan" not in missing and not contribution:
+        missing.append("break_even_inputs")
+    note = ("保本额只在本轮写明的假设下成立，换费率或毛利率都会变。"
+            if data.get("daily_break_even_revenue_fen") is not None else
+            "费用率、固定成本或单均贡献本轮没有给出，保本额不能确定，也不沿用其他轮次的数字。")
+    dates = observation_dates(records)
+    orders_needed = None
+    if goal.get("target_incremental_profit_yuan") and contribution:
+        orders_needed = int((Decimal(str(goal["target_incremental_profit_yuan"])) / Decimal(str(contribution))
+                             ).to_integral_value(rounding=ROUND_CEILING))
+    payload = {
+        **timing,
+        "sales_orders": sales,
+        "latest_observation_date": dates[-1] if dates else None,
+        "target_orders": goal.get("target_orders"),
+        "target_incremental_profit_yuan": goal.get("target_incremental_profit_yuan"),
+        "budget_yuan": goal.get("budget_yuan"),
+        "daily_break_even_revenue_fen": data.get("daily_break_even_revenue_fen"),
+        "break_even_orders": data.get("break_even_orders"),
+        "order_gap": None,
+        "orders_needed_for_profit": orders_needed,
+        "conflicts": find_conflicts(records, passages),
+        "conclusions_blocked": blocked,
+        "missing_fields": sorted(set(missing)),
+        "sensitivity_note": note,
+        "input_basis": data.get("input_basis"),
+        "scenario_inputs": data.get("scenario_inputs"),
+        "field_basis": {
+            "local_date": "calendar", "next_applicable_date": "calendar",
+            "window_start": "owner_stated_plan", "window_end": "owner_stated_plan",
+            "open_time": "user_stated", "close_time": "user_stated", "menu_switch": "user_stated",
+            "daily_break_even_revenue_fen": "calculated", "break_even_orders": "calculated",
+            "orders_needed_for_profit": "simulation_assumption", "sales_orders": "observed",
+            "latest_observation_date": "observed", "target_orders": "owner_stated_plan",
+            "target_incremental_profit_yuan": "owner_stated_plan", "budget_yuan": "owner_stated_plan",
+        },
+    }
+    return _result(payload, missing=sorted(set(missing)), warnings=result["warnings"])
+
+
 def _break_even(store, session, args):
     model = {x["field"]: x["value"] for x in session.model()
              if x["basis"] == "merchant_stated" and x["status"] == "current"}
@@ -472,6 +650,9 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
             return _result({"strategies": results, "next_offset": end if end < len(completed) else None})
         candidate = make_strategy(args)
         validate_evidence(conn, store, candidate)
+        cap = goal_budget_fen(session, conn, store)
+        if cap is not None and candidate["budget_fen"] > cap:
+            raise ValueError("BUDGET_CAP_EXCEEDED")
         session.strategies.append(candidate)
         return _result(candidate)
     if name == "record_merchant_parameters":
@@ -497,26 +678,22 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
         return _result({"entries": outbound_parameters([entry.model_dump() for entry in args.entries])})
     if name == "remember_business_fact":
         return _remember(session, args, user_text)
+    if name == "register_owner_goal":
+        if store["data_mode"] != "merchant":
+            raise ValueError("MERCHANT_MODE_REQUIRED")
+        payload = _goal_payload(args, user_text)
+        goal = {**payload, "goal_id": uuid.uuid4().hex, "version": 1, "status": "pending"}
+        session.goals = [goal]
+        shown = {key: goal.get(key) for key in (
+            "goal_id", "status", "version", "execution", "period_text", "weekdays_only", "window_start",
+            "window_end", "target_orders", "target_incremental_profit_yuan", "budget_yuan", "no_loss", "labor",
+        )}
+        return _result(shown)
+    if name == "evaluate_owner_goal":
+        return _evaluate_goal(conn, store, session, args, user_text)
     if name == "simulate_store_break_even":
         # Only the current message can introduce a scenario rate. A previous turn's 5% does not carry over.
-        supplied = args.model_dump(exclude_none=True)
-        stored_basis = {}
-        current_date = date.today().isoformat()
-        confirmed = [p for p in parameters(conn, store["store_id"]) if p["confirmation"] == "confirmed"
-                     and p["snapshot_id"] == store["snapshot_id"] and type(p["value"]) in (int, float)
-                     and (not p["valid_from"] or p["valid_from"] <= current_date)
-                     and (not p["valid_through"] or p["valid_through"] >= current_date)]
-        for field, value in supplied.items():
-            if _scenario_quote_supports(field, value, user_text):
-                continue
-            matches = [p for p in confirmed if p["key"].split(".")[-1] == field]
-            if len(matches) == 1 and value == matches[0]["value"]:
-                stored_basis[field] = matches[0]["source"]
-                continue
-            if field == "planned_daily_ad_spend_yuan" and value == 0 and store["planned_daily_ad_spend_fen"] == 0:
-                args = args.model_copy(update={field: None})
-                continue
-            raise ValueError("UNSUPPORTED_SCENARIO_INPUT")
+        args, stored_basis = _accept_scenario(conn, store, args, user_text)
         result = _break_even(store, session, args)
         result["data"]["input_basis"].update(stored_basis)
         return result

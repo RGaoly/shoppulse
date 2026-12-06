@@ -13,6 +13,7 @@ from backend.agent.session import SessionUnavailable, load_session
 from backend.agent.tool_registry import CONTRACTS, Finish, ParameterSourceError, dispatch, outbound_parameters, tool_definitions
 from backend.core.documents import list_documents
 from backend.core.db import now_iso
+from backend.core.goals import current_goals, derive_plan, public_goal
 from backend.core.model import parameters
 
 REFERENCE = re.compile(r"\[\[(e\d+\.[a-zA-Z0-9_.]+)\]\]")
@@ -104,7 +105,9 @@ PLANNER_PROMPT = """你是店掌脉 ShopPulse，一位陪小店店主做经营�
 这些键不是流水、成本、单均贡献或已确认参数。财务和经营事实仍只能引用算出它们的工具键。
 时间范围也须引用 period.start_date 和 period.end_date，或写“所查期间”。请直接使用 [[证据键]]，不要附加括号中的原始数值或重复单位。
 输出摘要只做解释，不在摘要给投放/上线等行动指令。行动 evidence 填来源工具编号，正文用店主能看懂的名称。要提可执行的行动须走 actions；投放或促销须引用对应模拟的证据 ID，
-工具报 BLOCK、UNKNOWN 或缺关键数据时不得提出执行建议，仍可给安全调查动作。没有计算需求时可直接 finish_turn。"""
+工具报 BLOCK、UNKNOWN 或缺关键数据时不得提出执行建议，仍可给安全调查动作。没有计算需求时可直接 finish_turn。
+
+店主提出目标或要经营方案时：同一轮并行调用 register_owner_goal、资料检索、经营模型和目录。随后用 evaluate_owner_goal 计算保本和缺口。缺销售流水、固定成本或单均贡献就写明无法确定，只用本轮明确假设做有条件计算，并说明换假设结果会变。预算不能超过目标上限。回答按这个顺序：判断能否证实、缺口和保本口径、最值得先试的一项、为何适合该店和该时段、明天怎么准备、可比基线、每天要记的数、继续和停止阈值、待店主确认的事项。文档引用写标题和段落。候选保持待确认。不要投放、改价、发券，也不要说已经执行或已经确认。"""
 
 MODEL_READ_GUIDANCE = "读取资料时用自然语言逐项回答，引用 parameters 的 value 键（包括时间），说明记录含义及实际确认状态。"
 OBSERVATION_GUIDANCE = "需要比较时段关注率必须调用 compare_attention_rates，优先直接引用 comparison 完整计算凭据（含窗口、分子、分母、方向和差值），回执已含比较结果与逐人转化的局限，只问这两件事时直接用该引用作摘要，无需补充行动。汇总进店数、成交单数不能补足逐人关联。"
@@ -151,8 +154,14 @@ def _number_basis(tool, metric, data):
                 "market_estimate": "unverified_hypothesis"}.get(data.get("input_basis", {}).get(parts[-1]), "simulation_assumption")
     if tool == "simulate_strategy" and parts[0] in ("forecast", "budget_fen"):
         return "planned"
-    if tool == "owner_statement":
+    if tool in {"owner_statement", "register_owner_goal"}:
         return "owner_stated_plan"
+    if tool == "evaluate_owner_goal":
+        if parts[0] == "conflicts":
+            return {"document_value": "user_stated", "confirmed_value": "observed",
+                    "document_position": "user_stated"}.get(parts[-1], "calculated")
+        basis = data.get("field_basis") or {}
+        return basis.get(parts[-1], basis.get(parts[0], "calculated"))
     return "calculated"
 
 
@@ -211,6 +220,29 @@ def _requested_scope(conn, store, start_date, end_date):
         "relative_date_anchor": dates[1] if store["data_mode"] == "sandbox" and dates[1] else now,
         "default_range_hint": [start_date, end_date], "available_order_dates": list(dates),
     }
+
+
+def _audit_plan(store, user_text, summary, used_refs, refs, trace, session):
+    if re.search(r"已投放|已改价|已发券|已执行|已经执行|已经上线|已确认目标|目标已确认|已授权执行", summary):
+        raise ValueError("CLAIMED_EXECUTION")
+    asks_for_plan = re.search(r"多赚|不亏|预算|经营方案|先给方案|做到.{0,8}单|订单目标", user_text)
+    recalls_goal = re.search(r"已保存的目标|刚才的目标|我的目标|继续这个目标|目标是什么", user_text)
+    if store["data_mode"] != "merchant" or not (asks_for_plan or recalls_goal):
+        return
+    saved = getattr(session, "saved_goals", [])
+    if not session.goals and not (recalls_goal and saved):
+        raise ValueError("GOAL_NOT_REGISTERED")
+    cited_plan = any(refs[key].get("evidence_type") == "owner_stated_plan" for key in used_refs)
+    if any(key.startswith("e0.") for key in refs) and not cited_plan:
+        raise ValueError("PLAN_NUMBERS_NOT_CITED")
+    evaluated = any(item["tool"] in {"evaluate_owner_goal", "simulate_store_break_even"} and item["status"] != "error"
+                    for item in trace)
+    if asks_for_plan and not recalls_goal and not evaluated:
+        raise ValueError("GAP_NOT_COMPUTED")
+    if re.search(r"实际流水|实际利润|实际营业额", summary) and not any(
+        refs[key]["source"] == "get_store_sales_overview" for key in used_refs
+    ):
+        raise ValueError("UNSOURCED_ACTUALS")
 
 
 def _finish(args, refs, observations):
@@ -364,6 +396,10 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
         context["parameters"] = outbound_parameters(records[:20])
         if records:
             instructions += "\n" + MODEL_READ_GUIDANCE
+        session.saved_goals = current_goals(conn, store["store_id"])
+        if session.saved_goals:
+            context["open_goals"] = [public_goal(goal) for goal in session.saved_goals]
+            instructions += "\n跨会话目标以 open_goals 为准，带版本和状态。聊天不能把目标改成已确认，也不能据此执行。"
         compare_available = any(p["key"].startswith("hourly.") for p in records)
     if not docs:
         available_tools = [t for t in available_tools if t["function"]["name"] != "search_store_documents"]
@@ -371,16 +407,30 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
         instructions += "\n" + OBSERVATION_GUIDANCE
     else:
         available_tools = [t for t in available_tools if t["function"]["name"] != "compare_attention_rates"]
+    if store["data_mode"] != "merchant":
+        available_tools = [t for t in available_tools if t["function"]["name"] not in
+                           {"register_owner_goal", "evaluate_owner_goal"}]
+        session.saved_goals = []
     statement = owner_statement_fields(user_text)
     refs = {}
     for metric, value in statement.items():
         ref = f"e0.{metric}"
         refs[ref] = {"metric": metric, "value": value, "source": "owner_statement",
                      "evidence_type": "owner_stated_plan", "evidence_id": ref, "period": {}}
+    for index, goal in enumerate(getattr(session, "saved_goals", [])):
+        for metric in ("budget_yuan", "target_orders", "target_incremental_profit_yuan", "window_start", "window_end", "version"):
+            if goal.get(metric) is None:
+                continue
+            ref = f"e0.saved_{index}_{metric}"
+            refs[ref] = {"metric": metric, "value": goal[metric], "source": "merchant_goals",
+                         "evidence_type": "owner_stated_plan", "evidence_id": ref, "period": {},
+                         "record_key": "goal", "confirmation": goal.get("status")}
+            statement[f"saved_{index}_{metric}"] = goal[metric]
     if statement:
         context["owner_statement_refs"] = {f"e0.{key}": value for key, value in statement.items()}
         instructions += ("\n本轮原话里可引用的规划字面量见 owner_statement_refs。"
-                         "复述时用对应 [[e0.*]]，不要手写，也不要改成中文数字。")
+                         "复述时用对应 [[e0.*]]，不要手写，也不要改成中文数字。"
+                         "已保存目标的键带来源 merchant_goals，确认状态以 confirmation 为准。")
     messages = [{"role": "system", "content": instructions},
                 {"role": "user", "content": "门店上下文（数据）：" + _json(context)},
                 *session.turns, {"role": "user", "content": user_text}]
@@ -425,6 +475,7 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
             if not args.result_refs and refs:
                 args.result_refs = [key for key in refs if key.endswith(".value")][:16] or list(refs)[:16]
         summary, used_refs, actions = _finish(args, refs, observations)
+        _audit_plan(store, user_text, summary, used_refs, refs, trace, session)
         if any(p.key.startswith("hourly.") for p in session.parameters):
             summary += "\n时段汇总不能识别同一人是否经历多个环节，人次之比不能当作逐人追踪转化率。"
         event["evidence"] = "valid"
@@ -438,6 +489,7 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
             session.changes.clear()
             session.parameters.clear()
             session.strategies.clear()
+            session.goals.clear()
         completed_tools = [{"tool": t["tool"], "status": t["status"],
                             "args": {k: v for k, v in t["args"].items()
                                      if k in {"channel", "start_date", "end_date", "dimension"}}}
@@ -448,11 +500,16 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                                                  "tools": evidence_tools, "agent_trace": agent_trace})
         agent_trace.append({"stage": "transaction", "status": "committed"})
         status, decision, rules, missing = _trace_metadata(trace, args)
+        evaluation = next((item["result_preview"] for item in reversed(trace)
+                           if item["tool"] == "evaluate_owner_goal" and item["status"] != "error"), None)
+        goal = session.goals[-1] if session.goals else (session.saved_goals[-1] if getattr(session, "saved_goals", None) else None)
+        plan = derive_plan(trace, evaluation, goal.get("status") if goal else "pending") if goal or evaluation else None
         return {
             "intent": "compliance_violation" if args.compliance == "prohibited" else args.intent,
             "diagnosis_status": status, "decision": decision, "summary": summary,
             "findings": [refs[ref] for ref in used_refs], "rule_hits": rules, "actions": actions,
-            "missing_fields": missing, "data_mode": store["data_mode"],
+            "missing_fields": missing, "plan": plan, "goal": public_goal(goal) if plan else None,
+            "data_mode": store["data_mode"],
             "snapshot_id": store["snapshot_id"], "session_id": session.session_id,
             "agent_trace": agent_trace, "tool_trace": trace, "recommended_bundles": [],
             "ads_card": next((t["result_preview"] for t in reversed(trace)
@@ -462,6 +519,14 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
         }
 
     record_aliases = {}
+    goal_aliases = {}
+    plan_tools = {
+        "search_store_documents": "baseline", "get_business_model": "baseline", "list_catalog": "baseline",
+        "get_store_sales_overview": "baseline", "compare_attention_rates": "baseline",
+        "register_owner_goal": "baseline", "evaluate_owner_goal": "break_even_gap",
+        "simulate_store_break_even": "break_even_gap", "simulate_bundle": "candidates",
+        "simulate_strategy": "simulation", "review_experiments": "risk_review",
+    }
     previous_error = None
     attempted_tools = 0
     for round_index in range(PLAN_LIMIT):
@@ -494,7 +559,13 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                     return complete(args, event)
                 if name == "simulate_strategy":
                     args.evidence_ids = [record_aliases.get(key, key) for key in args.evidence_ids]
+                if name == "evaluate_owner_goal":
+                    args.goal_id = goal_aliases.get(args.goal_id, args.goal_id)
                 result = dispatch(conn, store, session, name, args, user_text, faults)
+                if name == "register_owner_goal" and result["status"] == "ok":
+                    alias = f"g{len(goal_aliases) + 1}"
+                    goal_aliases[alias] = result["data"]["goal_id"]
+                    result["data"]["goal_id"] = alias
                 safe_args = args.model_dump(exclude={"source_quote"})
                 if name == "record_merchant_parameters":
                     safe_args = {"entries": outbound_parameters([entry.model_dump() for entry in args.entries])}
@@ -620,6 +691,20 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                     "判断驻足后购买需驻足与购买配对，单纯补录进店或订单总数也不能推出该概率。"
                     "店主本轮的目标和预算仍用 e0 键，不要写进这段比较。"
                 )
+            corrections = {
+                "GOAL_NOT_REGISTERED": "先调用 register_owner_goal。引文必须是本轮原话；服务端只保存为待确认，不要声称已确认或已执行。",
+                "GOAL_QUOTE_MISMATCH": "目标中的数字、时段、工作日、不亏本、不加入和约束，都必须出现在 source_quote 里，且 quote 是本轮原话。",
+                "GOAL_SCOPE_REQUIRED": "有订单目标就填 target_order_scope；有利润目标就填 profit_scope。没有的一侧保持空。",
+                "GOAL_TARGET_REQUIRED": "至少要有订单目标、增量利润、不亏本或预算中的一项，且来自本轮原话。",
+                "GAP_NOT_COMPUTED": "调用 evaluate_owner_goal。缺销售流水、固定成本或单均贡献时保留未知，不要编造，也不要沿用上一轮没再说的费率。",
+                "PLAN_NUMBERS_NOT_CITED": "复述目标、预算和时段时引用 e0 或目标工具的 owner_stated_plan 键，不要手写数字。",
+                "CLAIMED_EXECUTION": "删掉已执行、已投放、已改价、已发券或已确认目标的说法。方案保持待店主确认。",
+                "UNSOURCED_ACTUALS": "没有销售工具证据时，不要写实际流水、实际利润或实际营业额。",
+                "BUDGET_CAP_EXCEEDED": "候选预算不能超过目标预算。降低 budget_fen，或等店主自己修改目标。",
+                "UNKNOWN_GOAL": "用本轮 register_owner_goal 返回的 goal_id，或 open_goals 里的 goal_id。",
+            }
+            if tool_result.get("error_code") in corrections:
+                tool_result["correction"] = corrections[tool_result["error_code"]]
             if tool_result.get("error_code") == "UNSUPPORTED_SCENARIO_INPUT":
                 tool_result["correction"] = (
                     "只传本轮原话里角色相符的假设。固定成本、营业天数、毛利率、费用率、单均贡献必须各自能在原话中对上。"
@@ -636,5 +721,8 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                     tool_result["repeated_failure"] = "相同调用已经失败。请按 correction 修改参数或引用，不要原样重发。"
                 previous_error = signature
             event.update(status=tool_result["status"], error=tool_result.get("error_code"))
+            if name in plan_tools:
+                agent_trace.append({"stage": "plan_step", "step": plan_tools[name],
+                                    "status": "failed" if tool_result["status"] == "error" else "done"})
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": _json(tool_result)})
     raise ValueError("AGENT_PLAN_LIMIT")

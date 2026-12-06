@@ -410,6 +410,80 @@ function renderDocuments(path, documents) {
     list.append(row);
   }
 }
+const planStepLabels = {
+  baseline: '查本店基线', data_quality: '核对数据质量', break_even_gap: '计算保本和缺口',
+  candidates: '候选动作', simulation: '模拟经济结果', risk_review: '审查风险', owner_confirm: '店主确认',
+};
+const evidenceLabels = {
+  owner_stated_plan: '店主本轮目标', observed: '本店记录', calculated: '计算结果', user_stated: '店主陈述',
+  simulation_assumption: '临时假设', planned: '方案预测', store_profile: '门店档案', calendar: '日历核对',
+  unverified_hypothesis: '未验证估计',
+};
+function renderGoals(path, goals) {
+  const list = $('goalList');
+  if (!list) return;
+  list.replaceChildren();
+  if (!goals.length) {
+    list.append(node('p', '还没有待确认目标。店主在对话里提出目标后，会先出现在这里，确认前不会执行。'));
+    return;
+  }
+  for (const goal of goals) {
+    const card = node('div', null, 'card-box');
+    const bits = [goal.period_text, goal.weekdays_only ? '仅工作日' : '', goal.window_start && goal.window_end ? goal.window_start + '–' + goal.window_end : '',
+      goal.target_orders != null ? '订单 ' + goal.target_orders : '', goal.target_incremental_profit_yuan != null ? '增量利润 ' + goal.target_incremental_profit_yuan + ' 元' : '',
+      goal.no_loss ? '不得亏损' : '', goal.budget_yuan != null ? '预算 ' + goal.budget_yuan + ' 元' : '',
+      goal.labor === 'no_additional_staff' ? '不加人' : ''].filter(Boolean);
+    card.append(node('strong', (goal.status === 'confirmed' ? '已确认目标' : goal.status === 'revoked' ? '已撤销' : '待确认目标') + ' · 第 ' + goal.version + ' 版'),
+      node('p', bits.join(' · ')), node('p', '执行授权：仍待店主另行确认，不会自动投放、改价或发券。'),
+      node('p', '原话：' + (goal.source_quote || '')));
+    if (goal.status === 'pending') {
+      const confirmGoal = node('button', '确认这个目标', 'btn sm');
+      confirmGoal.onclick = () => perform(async () => {
+        if (!window.confirm('确认这个目标？确认后仍不会自动投放、改价或发券。')) return;
+        await post(path + '/goals/' + goal.goal_id + '/decision', {action: 'confirm'});
+        await refreshStrategies();
+      });
+      const revoke = node('button', '撤销', 'btn secondary sm');
+      revoke.onclick = () => perform(async () => {
+        await post(path + '/goals/' + goal.goal_id + '/decision', {action: 'revoke'});
+        await refreshStrategies();
+      });
+      const form = node('form');
+      form.append(node('p', '修正后仍是待确认，不会执行。原话里要包含改后的数字和时段。'));
+      const quote = node('textarea');
+      quote.name = 'quote'; quote.required = true; quote.value = goal.source_quote || '';
+      const period = node('input'); period.name = 'period'; period.value = goal.period_text || ''; period.required = true;
+      const profit = node('input'); profit.name = 'profit'; profit.type = 'number'; profit.step = '0.01'; profit.value = goal.target_incremental_profit_yuan ?? '';
+      const orders = node('input'); orders.name = 'orders'; orders.type = 'number'; orders.step = '1'; orders.value = goal.target_orders ?? '';
+      const budget = node('input'); budget.name = 'budget'; budget.type = 'number'; budget.step = '0.01'; budget.value = goal.budget_yuan ?? '';
+      const start = node('input'); start.name = 'start'; start.value = goal.window_start || '';
+      const end = node('input'); end.name = 'end'; end.value = goal.window_end || '';
+      form.append(quote, period, profit, orders, budget, start, end);
+      const save = node('button', '保存修正', 'btn secondary sm');
+      save.type = 'submit';
+      form.append(save);
+      form.onsubmit = event => {
+        event.preventDefault();
+        const quoteText = quote.value.trim();
+        const orderValue = orders.value === '' ? null : Number(orders.value);
+        const profitValue = profit.value === '' ? null : Number(profit.value);
+        const budgetValue = budget.value === '' ? null : Number(budget.value);
+        return perform(async () => {
+          await post(path + '/goals/' + goal.goal_id + '/decision', {action: 'correct', replacement: {
+            source_quote: quoteText, period_text: period.value.trim(), weekdays_only: !!goal.weekdays_only,
+            window_start: start.value || null, window_end: end.value || null,
+            target_orders: orderValue, target_order_scope: orderValue == null ? null : (goal.target_order_scope || 'period'),
+            target_incremental_profit_yuan: profitValue, profit_scope: profitValue == null ? null : (goal.profit_scope || 'per_day'),
+            no_loss: !!goal.no_loss, budget_yuan: budgetValue, labor: goal.labor || 'unspecified', constraints: [],
+          }});
+          await refreshStrategies();
+        });
+      };
+      card.append(confirmGoal, document.createTextNode(' '), revoke, form);
+    }
+    list.append(card);
+  }
+}
 async function refreshStrategies() {
   const list = $('strategyList');
   $('merchantEntry').hidden = current.data_mode !== 'merchant';
@@ -419,9 +493,10 @@ async function refreshStrategies() {
     return;
   }
   const path = '/api/merchant/' + current.store_id;
-  const [{strategies}, {parameters}, {drafts}, {documents}] = await Promise.all([
-    api(path+'/strategies'), api(path+'/model'), api(path+'/model/drafts'), api(path+'/documents')
+  const [{strategies}, {parameters}, {drafts}, {documents}, {goals}] = await Promise.all([
+    api(path+'/strategies'), api(path+'/model'), api(path+'/model/drafts'), api(path+'/documents'), api(path+'/goals')
   ]);
+  renderGoals(path, goals);
   renderDocuments(path, documents);
   const revisions = $('parameterRevisions');
   revisions.replaceChildren();
@@ -576,6 +651,27 @@ function sendPrompt(text) {
     const box=node('div',null,'msg ai');
     const metaTag = d.llm_meta?.used ? (' · AI ' + d.llm_meta.model + ' (' + d.llm_meta.latency_ms + 'ms)') : (d.llm_meta?.mode === 'degraded' ? ' · 降级（非 AI 诊断）' : '');
     box.append(node('strong',d.decision.toUpperCase()+' · '+d.intent),node('div','快照 '+d.snapshot_id+metaTag),node('p',d.summary.replace(/\*\*/g,'')));
+    if (d.goal) {
+      const state = d.goal.status === 'confirmed' ? '已确认' : '待确认';
+      box.append(node('p', '目标' + state + ' · 第 ' + d.goal.version + ' 版 · 执行仍需店主另行确认'));
+    }
+    if (d.plan?.length) {
+      const steps = node('div');
+      steps.append(node('strong', '规划步骤'));
+      for (const step of d.plan) steps.append(node('div', (planStepLabels[step.step] || step.step) + ' · ' + step.status + (step.missing?.length ? ' · 缺 ' + step.missing.join('、') : '')));
+      box.append(steps);
+    }
+    const sourced = (d.findings || []).filter(f => f.evidence_type || f.source);
+    if (sourced.length) {
+      const basis = node('details');
+      basis.append(node('summary', '数字出处'));
+      for (const finding of sourced) {
+        const kind = evidenceLabels[finding.evidence_type] || finding.evidence_type || finding.source;
+        const where = finding.document_title ? ' · 《' + finding.document_title + '》第' + finding.document_position + '段' : '';
+        basis.append(node('p', (finding.metric || '') + ' · ' + finding.value + ' · ' + kind + where));
+      }
+      box.append(basis);
+    }
     for(const prompt of d.clarification_options || []) {
       const b=node('button',prompt,'chip'); b.onclick=() => sendPrompt(prompt); box.append(b);
     }
