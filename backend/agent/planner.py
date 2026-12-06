@@ -541,9 +541,73 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
     }
     previous_error = None
     attempted_tools = 0
+
+    def deliver(reason):
+        """The model did not finish a valid write-up. Hand the owner only numbers already checked."""
+        labels = {
+            "daily_break_even_revenue_fen": "日保本营业额",
+            "completed_orders": "有效订单",
+            "net_revenue_fen": "净收入",
+            "avg_contribution_profit_fen": "单均贡献",
+            "daily_operating_profit_fen": "日经营利润",
+            "comparison": "时段比较",
+        }
+
+        def rank(key):
+            metric = refs[key]["metric"]
+            if metric in labels:
+                return (0, list(labels).index(metric))
+            if key.startswith("e0.amount_") or key.startswith("e0.clock_"):
+                return (1, key)
+            if refs[key].get("evidence_type") in {"calculated", "observed"}:
+                return (2, key)
+            return (9, key)
+
+        chosen = [key for key in sorted(refs, key=rank) if rank(key)[0] < 9][:6]
+        lines = ["这轮没能把完整方案写完。下面只保留已经核对过的数，没有改价、发券或投放。"]
+        used = []
+        for key in chosen:
+            label = labels.get(refs[key]["metric"], "你这轮说的")
+            rendered, got = _render("[[" + key + "]]", refs)
+            lines.append(label + "：" + rendered[:160])
+            used.extend(got)
+        if not chosen:
+            lines = ["这轮没有算出可以引用的数。请补充固定成本、单均贡献或这段时间的销售流水后再问。没有执行任何动作。"]
+        summary = "\n".join(lines)
+        agent_trace.append({"stage": "partial_delivery", "reason": reason, "cited": len(used)})
+        completed_tools = [{"tool": t["tool"], "status": t["status"],
+                            "args": {k: v for k, v in t["args"].items()
+                                     if k in {"channel", "start_date", "end_date", "dimension"}}}
+                           for t in trace if t["status"] != "error"]
+        memory = llm_client.minimize_text(summary + "\n已执行工具：" + _json(completed_tools), 1800)
+        evidence_tools = [{k: t[k] for k in ("tool", "evidence_id", "status", "error_code")} for t in trace]
+        session.commit(conn, user_text, memory, {"findings": [refs[ref] for ref in used],
+                                                 "tools": evidence_tools, "agent_trace": agent_trace})
+        evaluation = next((item["result_preview"] for item in reversed(trace)
+                           if item["tool"] == "evaluate_owner_goal" and item["status"] != "error"), None)
+        goal = session.goals[-1] if session.goals else (session.saved_goals[-1] if getattr(session, "saved_goals", None) else None)
+        plan = derive_plan(trace, evaluation, goal.get("status") if goal else "pending") if goal or evaluation else None
+        missing = sorted({field for item in trace for field in item["missing_fields"]})
+        return {
+            "intent": "business_advice", "diagnosis_status": "partial", "decision": "needs_data",
+            "summary": summary, "findings": [refs[ref] for ref in used], "rule_hits": [], "actions": [],
+            "missing_fields": missing, "plan": plan, "goal": public_goal(goal) if plan else None,
+            "data_mode": store["data_mode"], "snapshot_id": store["snapshot_id"],
+            "session_id": session.session_id, "agent_trace": agent_trace, "tool_trace": trace,
+            "recommended_bundles": [], "ads_card": None,
+            "llm_meta": {"used": True, "mode": "partial_evidence", "partial_reason": reason,
+                         "provider": cfg["provider"], "model": cfg["model"], "latency_ms": latency_ms,
+                         "request_ids": request_ids},
+        }
+
     for round_index in range(PLAN_LIMIT):
         agent_trace.append({"stage": "planning_round", "round": round_index + 1})
-        response = call_model(cfg, messages, available_tools)
+        try:
+            response = call_model(cfg, messages, available_tools)
+        except ValueError as exc:
+            if str(exc) != "AGENT_TIME_LIMIT":
+                raise
+            return deliver("AGENT_TIME_LIMIT")
         try:
             calls = _read_calls(response)
         except ValueError as exc:
@@ -737,4 +801,4 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                 agent_trace.append({"stage": "plan_step", "step": plan_tools[name],
                                     "status": "failed" if tool_result["status"] == "error" else "done"})
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": _json(tool_result)})
-    raise ValueError("AGENT_PLAN_LIMIT")
+    return deliver("AGENT_PLAN_LIMIT")

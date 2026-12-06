@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "stop": [
+      {
+        "command": ".cursor/hooks/continue-iteration.py",
+        "timeout": 15,
+        "loop_limit": 5
+      }
+    ]
+  }
+}

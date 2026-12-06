@@ -204,3 +204,21 @@ def test_saved_contacts_stay_local_in_context_and_tool_results(sandbox_db, confi
         outbound = json.dumps(messages, ensure_ascii=False)
         assert "someone@example.invalid" not in outbound and "13812345678" not in outbound
         assert "Open afternoons" in outbound
+
+
+def test_unfinished_model_still_hands_the_owner_checked_numbers(sandbox_db, configure):
+    text = "两周每天多赚50元，预算300元。先给方案，先别执行。"
+    unfinished = finish("每天多赚50元，另写123456单。")
+    transport = ScriptedProtocolTransport(
+        tool_call("get_store_sales_overview", start_date="2026-11-29", end_date="2026-11-29", channel="offline"),
+        *[unfinished] * 7,
+    )
+    result = run_agent_turn(sandbox_db, "sandbox_store", "sandbox", text, llm_config=configure(transport))
+    assert result["llm_meta"]["mode"] == "partial_evidence"
+    assert result["llm_meta"]["used"] is True
+    assert result["actions"] == []
+    assert "50元" in result["summary"] and "300元" in result["summary"]
+    assert "123456" not in result["summary"]
+    assert "没有改价、发券或投放" in result["summary"]
+    assert any(item["metric"] == "completed_orders" and item["evidence_type"] == "calculated" for item in result["findings"])
+    assert any(item["value"] == "50元" and item["evidence_type"] == "owner_stated_plan" for item in result["findings"])

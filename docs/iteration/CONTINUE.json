@@ -1,0 +1,4 @@
+{
+  "continue": true,
+  "followup": "继续 ShopPulse 商户迭代，不要重做第 1 轮已通过的路径。先读 docs/iteration/ISSUE_BACKLOG.md。本轮只处理仍开放的 SP-005、SP-006、SP-007，并实际走查其中一项未做场景（导入隔离 CSV，或套餐测算）。用 127.0.0.1:8011 和独立 sqlite。跑离线测试。更新问题清单、迭代记录和评分。没有连续三轮无新问题、评分未到 95、或仍有 P0-P2 时，保持 CONTINUE.json 的 continue 为 true。不要把未走查记为通过，不要提交数据库和密钥。"
+}

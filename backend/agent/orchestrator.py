@@ -655,8 +655,8 @@ def run_agent_turn(
         staged = any(e["stage"] == "draft_saved" for e in agent_trace)
         fallback = {
             "intent": "clarification_needed", "diagnosis_status": "partial", "decision": "needs_data",
-            "summary": "模型诊断未完成或未通过校验。本轮未采纳模型推断；可重试，或使用独立看板和测算工具。"
-                       + ("已校验的参数保存在本店草稿中，尚待店主确认。" if staged else ""),
+            "summary": "这轮没能核对完。没有改价、发券或投放。可以再问一次，或先看右侧本店已有的数。"
+                       + ("已记下的参数还在草稿里，等你确认。" if staged else ""),
             "findings": [], "rule_hits": [], "actions": [], "missing_fields": [],
             "tool_trace": [], "agent_trace": agent_trace + [{"stage": "failure", "reason": failure}],
             "data_mode": data_mode, "snapshot_id": store["snapshot_id"],
