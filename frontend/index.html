@@ -113,7 +113,27 @@
   .offer-note {font-size:12px;color:var(--muted);margin-top:6px}
   .msg.thinking {color:#64748b}
   .msg.ai p {margin:6px 0}
-  @media(max-width:480px){.layout{padding:0 6px}.msg.ai{max-width:100%}.msg .action{flex-wrap:wrap}.msg button{min-height:44px}.kpi-grid,.ch-bar{padding-left:6px;padding-right:6px}.kpi{padding:6px}.kpi-val{font-size:16px}.tab-pane{padding:10px}.chat-input input{width:0}}
+  @media(max-width:480px){
+    .layout{padding:0 6px}
+    .msg.ai{max-width:100%}
+    .msg .action{flex-wrap:wrap}
+    .msg button,.send-bar,.place-chip,.tabs button{min-height:44px}
+    .chat-body{height:auto;max-height:52vh}
+    .place-row{flex-wrap:wrap}
+    .place-chip{white-space:nowrap}
+    .place-meta{margin-left:0;flex-basis:100%}
+    .kpi-grid{grid-template-columns:1fr}
+    .ch-bar{grid-template-columns:1fr 1fr}
+    .ask-grid{grid-template-columns:1fr}
+    .kpi-grid,.ch-bar{padding-left:6px;padding-right:6px}
+    .kpi{padding:10px}
+    .kpi-val{font-size:22px}
+    .tab-pane{padding:10px}
+    .tabs button{font-size:12px;padding:12px 4px}
+    .field-row{flex-wrap:wrap;align-items:flex-start}
+    .field-row input,.field-row select,.field-row input[type="number"]{width:100%;max-width:100%}
+    header{padding:10px 12px}
+  }
 </style>
 </head>
 <body>
