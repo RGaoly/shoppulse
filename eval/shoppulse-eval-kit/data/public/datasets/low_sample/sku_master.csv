@@ -1,0 +1,7 @@
+sku_id,sku_name,retail_price_yuan,bom_cost_yuan,packaging_cost_yuan,merch_role,availability_status
+U847,热美式,16.00,3.30,0.80,traffic,available
+U113,经典拿铁,19.50,4.70,1.10,core,available
+U140,黑糖拿铁,26.00,4.70,1.10,core,available
+U571,红玉奶茶,18.50,4.60,0.90,core,available
+U223,开心果特调,29.50,6.90,1.10,hero,available
+U838,黄油可颂,13.00,3.10,1.00,profit,available

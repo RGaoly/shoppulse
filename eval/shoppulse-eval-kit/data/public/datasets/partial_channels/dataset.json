@@ -1,0 +1,25 @@
+{
+ "dataset": "partial_channels",
+ "seed": 20260601,
+ "store_name": "评测门店·青柠咖啡茶饮（partial_channels）",
+ "curr_start": "2026-05-15",
+ "curr_end": "2026-05-21",
+ "prev_start": "2026-05-08",
+ "prev_end": "2026-05-14",
+ "sku": {
+  "traffic": "J533",
+  "core": "J363",
+  "core2": "J690",
+  "tea": "J376",
+  "hero": "J951",
+  "profit": "J961"
+ },
+ "sku_name": {
+  "traffic": "热美式",
+  "core": "丝绒拿铁",
+  "core2": "燕麦拿铁",
+  "tea": "栀子奶绿",
+  "hero": "柚香冷萃特调",
+  "profit": "海盐贝果"
+ }
+}

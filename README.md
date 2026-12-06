@@ -127,6 +127,8 @@ PYTHONPATH=. .venv/bin/python -m pytest -q tests/live_eval
 
 仅在环境变量 `DEEPSEEK_API_KEY` 存在时调用真实服务（会使用配额）；否则标记为跳过。本地协议测试的脚本替身不计为真实模型验证，Lab T1–T5 保持离线回归。
 
+仓库还内置了 241 条用例的黑盒专项评估包，覆盖独立财务复算、公开集/随机留出集、安全探针和真实浏览器走查。它使用隔离门店与独立数据库，不代替上面的离线测试，也不把规则引擎结果写成真实模型验证。使用方法见 `eval/shoppulse-eval-kit/README.md`，历史基线与实跑结果见 `eval/shoppulse-eval-kit/VERIFICATION.md`。
+
 ---
 
 ## 4. 故障排查（macOS 本地运行）

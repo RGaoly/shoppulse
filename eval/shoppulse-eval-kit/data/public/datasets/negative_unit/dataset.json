@@ -1,0 +1,25 @@
+{
+ "dataset": "negative_unit",
+ "seed": 20260601,
+ "store_name": "评测门店·青柠咖啡茶饮（negative_unit）",
+ "curr_start": "2026-03-24",
+ "curr_end": "2026-03-30",
+ "prev_start": "2026-03-17",
+ "prev_end": "2026-03-23",
+ "sku": {
+  "traffic": "M895",
+  "core": "M797",
+  "core2": "M997",
+  "tea": "M264",
+  "hero": "M853",
+  "profit": "M704"
+ },
+ "sku_name": {
+  "traffic": "冷萃美式",
+  "core": "经典拿铁",
+  "core2": "桂花拿铁",
+  "tea": "红玉奶茶",
+  "hero": "荔枝玫瑰特调",
+  "profit": "肉桂卷"
+ }
+}

@@ -1,0 +1,25 @@
+{
+ "dataset": "short_history",
+ "seed": 20260601,
+ "store_name": "评测门店·云栈咖啡茶饮（short_history）",
+ "curr_start": "2026-08-24",
+ "curr_end": "2026-08-30",
+ "prev_start": "2026-08-17",
+ "prev_end": "2026-08-23",
+ "sku": {
+  "traffic": "K242",
+  "core": "K924",
+  "core2": "K417",
+  "tea": "K690",
+  "hero": "K353",
+  "profit": "K810"
+ },
+ "sku_name": {
+  "traffic": "冰美式",
+  "core": "丝绒拿铁",
+  "core2": "桂花拿铁",
+  "tea": "乌龙鲜奶茶",
+  "hero": "杨梅气泡特调",
+  "profit": "海盐贝果"
+ }
+}

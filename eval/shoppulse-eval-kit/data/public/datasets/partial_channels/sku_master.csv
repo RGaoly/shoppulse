@@ -1,0 +1,7 @@
+sku_id,sku_name,retail_price_yuan,bom_cost_yuan,packaging_cost_yuan,merch_role,availability_status
+J533,热美式,15.50,3.50,1.00,traffic,available
+J363,丝绒拿铁,19.00,4.40,0.80,core,available
+J690,燕麦拿铁,22.50,4.10,1.30,core,available
+J376,栀子奶绿,20.00,5.00,1.00,core,available
+J951,柚香冷萃特调,29.00,7.50,1.20,hero,available
+J961,海盐贝果,14.50,3.30,0.80,profit,available

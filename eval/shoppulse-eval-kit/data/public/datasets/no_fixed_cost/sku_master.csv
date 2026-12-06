@@ -1,0 +1,7 @@
+sku_id,sku_name,retail_price_yuan,bom_cost_yuan,packaging_cost_yuan,merch_role,availability_status
+W819,气泡美式,14.00,3.30,0.80,traffic,available
+W492,海盐拿铁,20.00,4.30,1.30,core,available
+W816,燕麦拿铁,24.00,6.10,0.90,core,available
+W796,红玉奶茶,18.50,4.10,0.80,core,available
+W879,荔枝玫瑰特调,27.00,5.90,1.00,hero,available
+W368,海盐贝果,16.00,3.20,1.30,profit,available

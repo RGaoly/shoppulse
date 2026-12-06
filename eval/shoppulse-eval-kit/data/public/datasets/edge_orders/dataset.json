@@ -1,0 +1,25 @@
+{
+ "dataset": "edge_orders",
+ "seed": 20260601,
+ "store_name": "评测门店·青柠茶咖（edge_orders）",
+ "curr_start": "2026-02-24",
+ "curr_end": "2026-03-02",
+ "prev_start": "2026-02-17",
+ "prev_end": "2026-02-23",
+ "sku": {
+  "traffic": "Z725",
+  "core": "Z333",
+  "core2": "Z389",
+  "tea": "Z802",
+  "hero": "Z215",
+  "profit": "Z323"
+ },
+ "sku_name": {
+  "traffic": "冷萃美式",
+  "core": "生椰拿铁",
+  "core2": "燕麦拿铁",
+  "tea": "红玉奶茶",
+  "hero": "开心果特调",
+  "profit": "海盐贝果"
+ }
+}

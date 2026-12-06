@@ -1,0 +1,186 @@
+{
+ "context": {
+  "campus_calendar": "normal",
+  "weather": "sunny"
+ },
+ "delta": {
+  "channel_shares": {
+   "meituan": {
+    "delta": -10,
+    "negative_delta_share": 0.9091,
+    "net_delta_share": 0.9091,
+    "positive_delta_share": 0.0
+   },
+   "offline": {
+    "delta": -1,
+    "negative_delta_share": 0.0909,
+    "net_delta_share": 0.0909,
+    "positive_delta_share": 0.0
+   }
+  },
+  "net_revenue_delta_fen": -70150,
+  "orders_delta": -11,
+  "orders_delta_pct": -0.0246
+ },
+ "douyin": null,
+ "full_span": {
+  "douyin": null,
+  "end": "2026-05-21",
+  "start": "2026-05-08",
+  "summary": {
+   "avg_contribution_profit_fen": 1477,
+   "by_channel": {
+    "meituan": {
+     "avg_contribution_profit_fen": 995,
+     "contribution_profit_fen": 308520,
+     "net_revenue_fen": 739400,
+     "orders": 310
+    },
+    "offline": {
+     "avg_contribution_profit_fen": 1737,
+     "contribution_profit_fen": 998550,
+     "net_revenue_fen": 1390550,
+     "orders": 575
+    }
+   },
+   "completed_orders": 885,
+   "contribution_margin_rate": 0.6137,
+   "daily_avg_orders": 63.21,
+   "daily_operating_profit_fen": null,
+   "dynamic_break_even_orders": null,
+   "history_days_present": 14,
+   "missing_channels": [
+    "douyin",
+    "taobao_flash"
+   ],
+   "net_revenue_fen": 2129950,
+   "total_ad_spend_fen": 0,
+   "total_contribution_profit_fen": 1307070,
+   "warnings": [
+    "PARTIAL_CHANNELS_ONLY"
+   ]
+  }
+ },
+ "guardrail_historical": {
+  "decision": "approved",
+  "rule_ids": []
+ },
+ "ops": {
+  "avg_prep_minutes": 3.41,
+  "bad_review_rate": 0.027,
+  "bad_review_sample_size": 407,
+  "on_time_rate": 1.0,
+  "on_time_sample_size": 449,
+  "prep_sample_size": 449,
+  "stock_status": "normal",
+  "unavailable_skus": []
+ },
+ "ops_blocking_rule_ids": [],
+ "prev": {
+  "avg_contribution_profit_fen": 1510,
+  "completed_orders": 448,
+  "net_revenue_fen": 1100050,
+  "total_contribution_profit_fen": 676648
+ },
+ "sku": {
+  "core": {
+   "availability_status": "available",
+   "bom_cost_fen": 440,
+   "packaging_cost_fen": 80,
+   "retail_price_fen": 1900,
+   "sku_id": "J363",
+   "sku_name": "丝绒拿铁"
+  },
+  "core2": {
+   "availability_status": "available",
+   "bom_cost_fen": 410,
+   "packaging_cost_fen": 130,
+   "retail_price_fen": 2250,
+   "sku_id": "J690",
+   "sku_name": "燕麦拿铁"
+  },
+  "hero": {
+   "availability_status": "available",
+   "bom_cost_fen": 750,
+   "packaging_cost_fen": 120,
+   "retail_price_fen": 2900,
+   "sku_id": "J951",
+   "sku_name": "柚香冷萃特调"
+  },
+  "profit": {
+   "availability_status": "available",
+   "bom_cost_fen": 330,
+   "packaging_cost_fen": 80,
+   "retail_price_fen": 1450,
+   "sku_id": "J961",
+   "sku_name": "海盐贝果"
+  },
+  "tea": {
+   "availability_status": "available",
+   "bom_cost_fen": 500,
+   "packaging_cost_fen": 100,
+   "retail_price_fen": 2000,
+   "sku_id": "J376",
+   "sku_name": "栀子奶绿"
+  },
+  "traffic": {
+   "availability_status": "available",
+   "bom_cost_fen": 350,
+   "packaging_cost_fen": 100,
+   "retail_price_fen": 1550,
+   "sku_id": "J533",
+   "sku_name": "热美式"
+  }
+ },
+ "store": {
+  "active_channels": [
+   "offline",
+   "meituan",
+   "taobao_flash",
+   "douyin"
+  ],
+  "monthly_fixed_cost_fen": 1800000,
+  "operating_days_per_month": 26,
+  "planned_daily_ad_spend_fen": 0,
+  "store_name": "评测门店·青柠咖啡茶饮（partial_channels）"
+ },
+ "summary": {
+  "avg_contribution_profit_fen": 1443,
+  "by_channel": {
+   "meituan": {
+    "avg_contribution_profit_fen": 925,
+    "contribution_profit_fen": 138742,
+    "net_revenue_fen": 344300,
+    "orders": 150
+   },
+   "offline": {
+    "avg_contribution_profit_fen": 1713,
+    "contribution_profit_fen": 491680,
+    "net_revenue_fen": 685600,
+    "orders": 287
+   }
+  },
+  "completed_orders": 437,
+  "contribution_margin_rate": 0.6121,
+  "daily_avg_orders": 62.43,
+  "daily_operating_profit_fen": null,
+  "dynamic_break_even_orders": null,
+  "history_days_present": 7,
+  "missing_channels": [
+   "douyin",
+   "taobao_flash"
+  ],
+  "net_revenue_fen": 1029900,
+  "total_ad_spend_fen": 0,
+  "total_contribution_profit_fen": 630422,
+  "warnings": [
+   "PARTIAL_CHANNELS_ONLY"
+  ]
+ },
+ "window": {
+  "end": "2026-05-21",
+  "prev_end": "2026-05-14",
+  "prev_start": "2026-05-08",
+  "start": "2026-05-15"
+ }
+}

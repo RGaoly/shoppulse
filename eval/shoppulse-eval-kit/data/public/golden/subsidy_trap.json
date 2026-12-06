@@ -1,0 +1,233 @@
+{
+ "context": {
+  "campus_calendar": "normal",
+  "weather": "sunny"
+ },
+ "delta": {
+  "channel_shares": {
+   "douyin": {
+    "delta": -6,
+    "negative_delta_share": 0.5,
+    "net_delta_share": -0.0183,
+    "positive_delta_share": 0.0
+   },
+   "meituan": {
+    "delta": 173,
+    "negative_delta_share": 0.0,
+    "net_delta_share": 0.5274,
+    "positive_delta_share": 0.5088
+   },
+   "offline": {
+    "delta": -6,
+    "negative_delta_share": 0.5,
+    "net_delta_share": -0.0183,
+    "positive_delta_share": 0.0
+   },
+   "taobao_flash": {
+    "delta": 167,
+    "negative_delta_share": 0.0,
+    "net_delta_share": 0.5091,
+    "positive_delta_share": 0.4912
+   }
+  },
+  "net_revenue_delta_fen": -237040,
+  "orders_delta": 328,
+  "orders_delta_pct": 0.4985
+ },
+ "douyin": {
+  "avg_redeemed_revenue_fen": 2215,
+  "impressions": 84439,
+  "impressions_delta_pct": 0.0059,
+  "redeemed_contribution_profit_pre_ad_fen": 1339,
+  "redemption_rate": 0.7,
+  "visits": 6756,
+  "vouchers_redeemed": 98,
+  "vouchers_sold": 140
+ },
+ "full_span": {
+  "douyin": {
+   "avg_redeemed_revenue_fen": 2142,
+   "impressions": 168379,
+   "impressions_delta_pct": null,
+   "redeemed_contribution_profit_pre_ad_fen": 1298,
+   "redemption_rate": 0.7,
+   "visits": 13471,
+   "vouchers_redeemed": 196,
+   "vouchers_sold": 280
+  },
+  "end": "2026-07-03",
+  "start": "2026-06-20",
+  "summary": {
+   "avg_contribution_profit_fen": 696,
+   "by_channel": {
+    "douyin": {
+     "avg_contribution_profit_fen": 1298,
+     "contribution_profit_fen": 249130,
+     "net_revenue_fen": 411320,
+     "orders": 192
+    },
+    "meituan": {
+     "avg_contribution_profit_fen": -43,
+     "contribution_profit_fen": -20102,
+     "net_revenue_fen": 545800,
+     "orders": 467
+    },
+    "offline": {
+     "avg_contribution_profit_fen": 1675,
+     "contribution_profit_fen": 944880,
+     "net_revenue_fen": 1315050,
+     "orders": 564
+    },
+    "taobao_flash": {
+     "avg_contribution_profit_fen": -69,
+     "contribution_profit_fen": -28980,
+     "net_revenue_fen": 478350,
+     "orders": 421
+    }
+   },
+   "completed_orders": 1644,
+   "contribution_margin_rate": 0.4163,
+   "daily_avg_orders": 117.43,
+   "daily_operating_profit_fen": 14473,
+   "dynamic_break_even_orders": 97,
+   "history_days_present": 14,
+   "missing_channels": [],
+   "net_revenue_fen": 2750520,
+   "total_ad_spend_fen": 0,
+   "total_contribution_profit_fen": 1144928,
+   "warnings": []
+  }
+ },
+ "guardrail_historical": {
+  "decision": "warn",
+  "rule_ids": [
+   "R002",
+   "R006"
+  ]
+ },
+ "ops": {
+  "avg_prep_minutes": 3.41,
+  "bad_review_rate": 0.0239,
+  "bad_review_sample_size": 838,
+  "on_time_rate": 1.0,
+  "on_time_sample_size": 1000,
+  "prep_sample_size": 1000,
+  "stock_status": "below_reorder",
+  "unavailable_skus": []
+ },
+ "ops_blocking_rule_ids": [],
+ "prev": {
+  "avg_contribution_profit_fen": 1310,
+  "completed_orders": 658,
+  "net_revenue_fen": 1493780,
+  "total_contribution_profit_fen": 861946
+ },
+ "sku": {
+  "core": {
+   "availability_status": "available",
+   "bom_cost_fen": 440,
+   "packaging_cost_fen": 80,
+   "retail_price_fen": 1950,
+   "sku_id": "M955",
+   "sku_name": "丝绒拿铁"
+  },
+  "core2": {
+   "availability_status": "available",
+   "bom_cost_fen": 500,
+   "packaging_cost_fen": 100,
+   "retail_price_fen": 2200,
+   "sku_id": "M379",
+   "sku_name": "榛果拿铁"
+  },
+  "hero": {
+   "availability_status": "available",
+   "bom_cost_fen": 720,
+   "packaging_cost_fen": 90,
+   "retail_price_fen": 2800,
+   "sku_id": "M137",
+   "sku_name": "开心果特调"
+  },
+  "profit": {
+   "availability_status": "available",
+   "bom_cost_fen": 310,
+   "packaging_cost_fen": 80,
+   "retail_price_fen": 1250,
+   "sku_id": "M198",
+   "sku_name": "巴斯克蛋糕"
+  },
+  "tea": {
+   "availability_status": "available",
+   "bom_cost_fen": 360,
+   "packaging_cost_fen": 120,
+   "retail_price_fen": 1900,
+   "sku_id": "M574",
+   "sku_name": "红玉奶茶"
+  },
+  "traffic": {
+   "availability_status": "available",
+   "bom_cost_fen": 280,
+   "packaging_cost_fen": 130,
+   "retail_price_fen": 1400,
+   "sku_id": "M847",
+   "sku_name": "气泡美式"
+  }
+ },
+ "store": {
+  "active_channels": [
+   "offline",
+   "meituan",
+   "taobao_flash",
+   "douyin"
+  ],
+  "monthly_fixed_cost_fen": 1750000,
+  "operating_days_per_month": 26,
+  "planned_daily_ad_spend_fen": 0,
+  "store_name": "评测门店·拾野咖啡（subsidy_trap）"
+ },
+ "summary": {
+  "avg_contribution_profit_fen": 287,
+  "by_channel": {
+   "douyin": {
+    "avg_contribution_profit_fen": 1339,
+    "contribution_profit_fen": 124522,
+    "net_revenue_fen": 205990,
+    "orders": 93
+   },
+   "meituan": {
+    "avg_contribution_profit_fen": -488,
+    "contribution_profit_fen": -156080,
+    "net_revenue_fen": 216200,
+    "orders": 320
+   },
+   "offline": {
+    "avg_contribution_profit_fen": 1648,
+    "contribution_profit_fen": 459660,
+    "net_revenue_fen": 639650,
+    "orders": 279
+   },
+   "taobao_flash": {
+    "avg_contribution_profit_fen": -494,
+    "contribution_profit_fen": -145120,
+    "net_revenue_fen": 194900,
+    "orders": 294
+   }
+  },
+  "completed_orders": 986,
+  "contribution_margin_rate": 0.2252,
+  "daily_avg_orders": 140.86,
+  "daily_operating_profit_fen": -26882,
+  "dynamic_break_even_orders": 235,
+  "history_days_present": 7,
+  "missing_channels": [],
+  "net_revenue_fen": 1256740,
+  "total_ad_spend_fen": 0,
+  "total_contribution_profit_fen": 282982,
+  "warnings": []
+ },
+ "window": {
+  "end": "2026-07-03",
+  "prev_end": "2026-06-26",
+  "prev_start": "2026-06-20",
+  "start": "2026-06-27"
+ }
+}

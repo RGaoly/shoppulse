@@ -1,0 +1,2 @@
+{"_doc": "Token 单价（元/千 token），按实际接入模型调整；修改需人工重新 lock。Byteval: Cost = Token输入·c_in + Token输出·c_out",
+ "model": "deepseek-flash(示例)", "input_per_1k_tokens_cny": 0.002, "output_per_1k_tokens_cny": 0.008}

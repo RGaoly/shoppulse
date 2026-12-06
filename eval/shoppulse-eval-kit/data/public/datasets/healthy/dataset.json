@@ -1,0 +1,25 @@
+{
+ "dataset": "healthy",
+ "seed": 20260601,
+ "store_name": "评测门店·半夏咖啡（healthy）",
+ "curr_start": "2026-06-13",
+ "curr_end": "2026-06-19",
+ "prev_start": "2026-06-06",
+ "prev_end": "2026-06-12",
+ "sku": {
+  "traffic": "P940",
+  "core": "P287",
+  "core2": "P472",
+  "tea": "P328",
+  "hero": "P991",
+  "profit": "P588"
+ },
+ "sku_name": {
+  "traffic": "冰美式",
+  "core": "海盐拿铁",
+  "core2": "榛果拿铁",
+  "tea": "茉莉鲜奶茶",
+  "hero": "柚香冷萃特调",
+  "profit": "巴斯克蛋糕"
+ }
+}

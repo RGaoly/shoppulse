@@ -1,0 +1,16 @@
+{
+ "seed": 20260601,
+ "datasets": [
+  "healthy",
+  "subsidy_trap",
+  "ops_breach",
+  "douyin_drop",
+  "weather_shock",
+  "partial_channels",
+  "no_fixed_cost",
+  "short_history",
+  "low_sample",
+  "negative_unit",
+  "edge_orders"
+ ]
+}

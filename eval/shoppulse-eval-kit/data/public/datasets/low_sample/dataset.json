@@ -1,0 +1,25 @@
+{
+ "dataset": "low_sample",
+ "seed": 20260601,
+ "store_name": "评测门店·栖迟咖啡茶饮（low_sample）",
+ "curr_start": "2026-02-28",
+ "curr_end": "2026-03-06",
+ "prev_start": "2026-02-21",
+ "prev_end": "2026-02-27",
+ "sku": {
+  "traffic": "U847",
+  "core": "U113",
+  "core2": "U140",
+  "tea": "U571",
+  "hero": "U223",
+  "profit": "U838"
+ },
+ "sku_name": {
+  "traffic": "热美式",
+  "core": "经典拿铁",
+  "core2": "黑糖拿铁",
+  "tea": "红玉奶茶",
+  "hero": "开心果特调",
+  "profit": "黄油可颂"
+ }
+}

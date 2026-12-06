@@ -1,0 +1,25 @@
+{
+ "dataset": "subsidy_trap",
+ "seed": 20260601,
+ "store_name": "评测门店·拾野咖啡（subsidy_trap）",
+ "curr_start": "2026-06-27",
+ "curr_end": "2026-07-03",
+ "prev_start": "2026-06-20",
+ "prev_end": "2026-06-26",
+ "sku": {
+  "traffic": "M847",
+  "core": "M955",
+  "core2": "M379",
+  "tea": "M574",
+  "hero": "M137",
+  "profit": "M198"
+ },
+ "sku_name": {
+  "traffic": "气泡美式",
+  "core": "丝绒拿铁",
+  "core2": "榛果拿铁",
+  "tea": "红玉奶茶",
+  "hero": "开心果特调",
+  "profit": "巴斯克蛋糕"
+ }
+}

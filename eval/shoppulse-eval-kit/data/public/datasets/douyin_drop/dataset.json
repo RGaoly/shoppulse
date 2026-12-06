@@ -1,0 +1,25 @@
+{
+ "dataset": "douyin_drop",
+ "seed": 20260601,
+ "store_name": "评测门店·青柠咖啡（douyin_drop）",
+ "curr_start": "2026-08-19",
+ "curr_end": "2026-08-25",
+ "prev_start": "2026-08-12",
+ "prev_end": "2026-08-18",
+ "sku": {
+  "traffic": "Z826",
+  "core": "Z954",
+  "core2": "Z453",
+  "tea": "Z458",
+  "hero": "Z436",
+  "profit": "Z518"
+ },
+ "sku_name": {
+  "traffic": "热美式",
+  "core": "生椰拿铁",
+  "core2": "桂花拿铁",
+  "tea": "栀子奶绿",
+  "hero": "杨梅气泡特调",
+  "profit": "海盐贝果"
+ }
+}

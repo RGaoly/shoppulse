@@ -1,0 +1,9 @@
+external_order_id,channel,sku_id,qty,unit_price_yuan,unit_bom_cost_yuan_at_order,unit_packaging_cost_yuan_at_order
+OF-260301-00001,offline,U571,1,18.50,4.60,0.90
+MT-260301-00002,meituan,U113,1,19.50,4.70,1.10
+TB-260302-00003,taobao_flash,U571,1,18.50,4.60,0.90
+DY-260302-00004,douyin,U140,1,22.10,4.70,1.10
+OF-260303-00005,offline,U838,1,13.00,3.10,1.00
+MT-260303-00006,meituan,U838,1,13.00,3.10,1.00
+TB-260304-00007,taobao_flash,U140,1,26.00,4.70,1.10
+DY-260304-00008,douyin,U847,1,13.60,3.30,0.80

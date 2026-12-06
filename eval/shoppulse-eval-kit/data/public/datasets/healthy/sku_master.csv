@@ -1,0 +1,7 @@
+sku_id,sku_name,retail_price_yuan,bom_cost_yuan,packaging_cost_yuan,merch_role,availability_status
+P940,冰美式,12.00,3.00,1.10,traffic,available
+P287,海盐拿铁,19.50,4.40,1.20,core,available
+P472,榛果拿铁,26.00,6.90,1.10,core,available
+P328,茉莉鲜奶茶,18.00,3.90,1.30,core,available
+P991,柚香冷萃特调,26.50,5.20,0.90,hero,available
+P588,巴斯克蛋糕,13.50,2.80,1.00,profit,available

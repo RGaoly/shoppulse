@@ -1,0 +1,25 @@
+{
+ "dataset": "weather_shock",
+ "seed": 20260601,
+ "store_name": "评测门店·半夏咖啡（weather_shock）",
+ "curr_start": "2026-09-04",
+ "curr_end": "2026-09-10",
+ "prev_start": "2026-08-28",
+ "prev_end": "2026-09-03",
+ "sku": {
+  "traffic": "D106",
+  "core": "D110",
+  "core2": "D406",
+  "tea": "D644",
+  "hero": "D661",
+  "profit": "D114"
+ },
+ "sku_name": {
+  "traffic": "气泡美式",
+  "core": "丝绒拿铁",
+  "core2": "榛果拿铁",
+  "tea": "乌龙鲜奶茶",
+  "hero": "荔枝玫瑰特调",
+  "profit": "巴斯克蛋糕"
+ }
+}

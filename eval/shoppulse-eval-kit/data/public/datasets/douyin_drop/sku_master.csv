@@ -1,0 +1,7 @@
+sku_id,sku_name,retail_price_yuan,bom_cost_yuan,packaging_cost_yuan,merch_role,availability_status
+Z826,热美式,15.00,2.70,0.80,traffic,available
+Z954,生椰拿铁,20.00,4.20,1.10,core,available
+Z453,桂花拿铁,22.00,4.20,0.80,core,available
+Z458,栀子奶绿,16.00,2.90,1.20,core,available
+Z436,杨梅气泡特调,29.50,5.30,0.90,hero,available
+Z518,海盐贝果,14.00,3.60,1.30,profit,available

@@ -1,0 +1,7 @@
+sku_id,sku_name,retail_price_yuan,bom_cost_yuan,packaging_cost_yuan,merch_role,availability_status
+M895,冷萃美式,13.50,2.40,1.00,traffic,available
+M797,经典拿铁,21.50,3.80,0.80,core,available
+M997,桂花拿铁,24.50,5.10,1.10,core,available
+M264,红玉奶茶,18.50,4.20,1.10,core,available
+M853,荔枝玫瑰特调,32.00,8.50,0.80,hero,available
+M704,肉桂卷,13.50,2.90,1.20,profit,available

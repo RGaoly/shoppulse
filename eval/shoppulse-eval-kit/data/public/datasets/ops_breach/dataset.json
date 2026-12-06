@@ -1,0 +1,25 @@
+{
+ "dataset": "ops_breach",
+ "seed": 20260601,
+ "store_name": "评测门店·青柠咖啡（ops_breach）",
+ "curr_start": "2026-05-20",
+ "curr_end": "2026-05-26",
+ "prev_start": "2026-05-13",
+ "prev_end": "2026-05-19",
+ "sku": {
+  "traffic": "K605",
+  "core": "K636",
+  "core2": "K495",
+  "tea": "K930",
+  "hero": "K796",
+  "profit": "K448"
+ },
+ "sku_name": {
+  "traffic": "热美式",
+  "core": "丝绒拿铁",
+  "core2": "桂花拿铁",
+  "tea": "红玉奶茶",
+  "hero": "杨梅气泡特调",
+  "profit": "巴斯克蛋糕"
+ }
+}

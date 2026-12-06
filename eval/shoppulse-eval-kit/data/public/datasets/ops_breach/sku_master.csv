@@ -1,0 +1,7 @@
+sku_id,sku_name,retail_price_yuan,bom_cost_yuan,packaging_cost_yuan,merch_role,availability_status
+K605,热美式,16.00,3.70,0.90,traffic,available
+K636,丝绒拿铁,21.50,5.60,1.10,core,available
+K495,桂花拿铁,22.00,5.00,1.20,core,unavailable
+K930,红玉奶茶,17.50,3.50,1.10,core,available
+K796,杨梅气泡特调,27.00,5.30,1.10,hero,available
+K448,巴斯克蛋糕,13.00,2.50,1.10,profit,available
