@@ -354,12 +354,12 @@
         <div id="bundleOut" style="margin-top:8px;font-size:12px;"></div>
       </div>
       <div class="card-box">
-        <div style="font-weight:600;margin-bottom:6px;">巨量本地推盈亏平衡与敏感性模拟器</div>
-        <div class="field-row"><span>广告预算（元）</span><input type="number" id="aBudget" value="300" /></div>
-        <div class="field-row"><span>单笔核销贡献利润（元）</span><input type="number" step="0.2" id="aProf" value="9.2" /></div>
-        <div class="field-row"><span>预估归因核销单量</span><input type="number" id="aRed" value="80" /></div>
-        <div class="field-row"><span>假设真实增量率（留空即保本反推）</span><input type="number" step="0.05" id="aRatio" placeholder="如 0.7" /></div>
-        <button class="btn sm" onclick="runAdsSim()">计算保本线与敏感性</button>
+        <div style="font-weight:600;margin-bottom:6px;">投放回本测算</div>
+        <div class="field-row"><span>准备花多少（元）</span><input type="number" id="aBudget" value="300" /></div>
+        <div class="field-row"><span>每笔新单能剩多少（元）</span><input type="number" step="0.2" id="aProf" value="9.2" /></div>
+        <div class="field-row"><span>平台可能归因多少单</span><input type="number" id="aRed" value="80" /></div>
+        <div class="field-row"><span>其中新单比例（留空只算回本单量，0.2 表示两成）</span><input type="number" step="0.05" id="aRatio" placeholder="例如 0.2" /></div>
+        <button class="btn sm" onclick="runAdsSim()">算要多少新单才回本</button>
         <div id="adsOut" style="margin-top:8px;font-size:12px;"></div>
       </div>
     </div>

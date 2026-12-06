@@ -944,12 +944,19 @@ function runAdsSim() {
     const ratio=number('aRatio',0,1,true), req={...current,sub_intent:ratio===null?'breakeven_calc':'scenario_sim',budget_yuan:number('aBudget'),
       avg_contribution_profit_yuan:number('aProf',-1e9),estimated_attributed_redemptions:number('aRed',0,1e8,false,true),incremental_ratio:ratio};
     const d=await post('/api/simulate/ads',req), s=d.simulation.data, box=$('adsOut');
-    box.replaceChildren(node('strong','基准方案 '+guardText(d.guardrail)),node('div',s.breakeven_incremental_redemptions==null?s.note:'至少需 '+s.breakeven_incremental_redemptions+' 笔新增核销单回本'),
-      node('div','理论保本增量率 '+percent(s.theoretical_breakeven_incremental_ratio)+' · 整数单占比 '+percent(s.integer_breakeven_order_ratio)));
-    if(s.sensitivity) for(const [k,label] of Object.entries({pessimistic:'悲观',base:'基准',optimistic:'乐观'})) {
-      const profit=s.sensitivity[k+'_net_profit_fen'];
-      box.append(node('div',label+' · 增量率 '+percent(s.sensitivity[k+'_ratio'])+' · 净增贡献 '+money(profit)+(profit<=0?' · R010 BLOCK':'')));
+    const lines = ['按你填的预算 '+req.budget_yuan+' 元、每笔新单剩 '+req.avg_contribution_profit_yuan+' 元测算。这只是测算，不会投放。'];
+    if (s.breakeven_incremental_redemptions == null) lines.push('每笔新单没有正的剩余，算不出回本单量，先不要投。');
+    else {
+      lines.push('至少需要 '+s.breakeven_incremental_redemptions+' 笔真正的新单，才盖住这笔预算。');
+      if (s.theoretical_breakeven_incremental_ratio != null) {
+        lines.push('如果平台归因 '+req.estimated_attributed_redemptions+' 单，大约 '+percent(s.theoretical_breakeven_incremental_ratio)+' 必须是新单才回本。按整单数算是 '+percent(s.integer_breakeven_order_ratio)+'。归因单不等于新单。');
+      }
     }
+    if (s.sensitivity) for (const [k,label] of Object.entries({pessimistic:'偏少',base:'按你估的比例',optimistic:'偏多'})) {
+      const profit = s.sensitivity[k+'_net_profit_fen'];
+      lines.push(label+'：新单比例 '+percent(s.sensitivity[k+'_ratio'])+'，净增 '+money(profit)+'。'+(profit<=0?'这笔是亏的，先不要投。':'这笔能盖住预算。'));
+    }
+    box.replaceChildren(...lines.map(text => node('div', text)));
   },'adsOut');
 }
 function runL0() {
