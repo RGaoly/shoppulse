@@ -242,7 +242,9 @@ async function dashboard(target=current) {
   $('kpiBESub').textContent = '对照基准 ' + (s.baseline_break_even_orders ?? '还没数');
   $('kpiAvgP').textContent = s.avg_contribution_profit_fen == null ? '还没数' : money(s.avg_contribution_profit_fen);
   $('kpiOrdersSub').textContent = '日均 ' + (s.daily_avg_orders ?? '—') + ' 单';
-  $('channelBar').replaceChildren(...Object.entries(channels).map(([key,label]) => {
+  const active = new Set(d.store.active_channels || []);
+  const shown = Object.entries(channels).filter(([key]) => !active.size || active.has(key));
+  $('channelBar').replaceChildren(...shown.map(([key,label]) => {
     const c=s.by_channel[key], box=node('div',null,'ch-item');
     box.append(node('div',label),node('strong',c ? money(c.avg_contribution_profit_fen)+'/单' : '还没接'),node('div',c ? c.orders+' 单/期' : '—'));
     return box;
@@ -978,7 +980,7 @@ $('importForm').onsubmit = event => {
     localStorage.setItem('shoppulse_import',JSON.stringify(merchant));
     $('merchantLinks').hidden=false;
     const o=d.orders;
-    $('importOut').textContent='已提交 · '+d.snapshot_id+'。'+[d.store_profile?'门店档案 1 份':'',d.sku_master?'商品新增 '+d.sku_master.inserted_skus+'，更新 '+d.sku_master.updated_skus:'',o?'新增订单 '+o.imported_orders+'，重复 '+o.deduped_orders+'，新增明细 '+o.imported_items+'，重复明细 '+o.deduped_items+'，按现行成本估算 '+o.estimated_cost_items:'',d.ops_traffic?'运营新增 '+d.ops_traffic.inserted_ops_rows+'，更新 '+d.ops_traffic.updated_ops_rows:''].filter(Boolean).join('；');
+    $('importOut').textContent='已导入「我的店」，不会写进演练。'+[d.store_profile?'门店档案 1 份':'',d.sku_master?'商品新增 '+d.sku_master.inserted_skus+'，更新 '+d.sku_master.updated_skus:'',o?'新增订单 '+o.imported_orders+'，重复 '+o.deduped_orders+'，新增明细 '+o.imported_items:'',d.ops_traffic?'运营记录 '+d.ops_traffic.inserted_ops_rows+' 条':''].filter(Boolean).join('；');
     form.reset();
     try { await dashboard(merchant); } catch(e) { $('importOut').append('。看板刷新失败，请点击“查看已导入门店”重试。'); }
   },'importOut','正在校验并导入…');
