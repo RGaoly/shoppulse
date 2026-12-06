@@ -210,6 +210,7 @@ def test_goal_prompt_asks_the_owner_to_speak_missing_sales():
     from backend.agent.planner import GOAL_PLAN_PROMPT
     assert "不要要求导出" in GOAL_PLAN_PROMPT
     assert "每天大约几单" in GOAL_PLAN_PROMPT
+    assert "不能当成该时段" in GOAL_PLAN_PROMPT
 
 
 def test_unfinished_model_still_hands_the_owner_checked_numbers(sandbox_db, configure):

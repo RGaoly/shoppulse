@@ -481,6 +481,9 @@ function findingName(metric, finding) {
   const parts = text.split('.');
   if (parts[0] === 'by_channel' && parts[2] === 'avg_contribution_profit_fen') return (channels[parts[1]] || '该渠道') + '单均贡献';
   if (parts[0] === 'channel_funnel' && parts[2] === 'delta') return (channels[parts[1]] || '该渠道') + '订单变化';
+  if (text.endsWith('contribution_margin_rate') || text.endsWith('margin_rate')) return '贡献率';
+  if (text.includes('contribution_profit')) return '单份贡献';
+  if (text.includes('prep')) return '平均出杯分钟';
   return '已核对的数';
 }
 function findingValue(finding) {
@@ -749,6 +752,13 @@ function offerSpec(d) {
   if (goal.target_orders != null) bits.push('目标 ' + goal.target_orders + ' 单');
   return bits.join(' / ') || '确认前不会改价、发券或投放';
 }
+function offpeakNote(userText, findings) {
+  const clocks = String(userText || '').match(/(?:[01]?\d|2[0-3]):[0-5]\d/g);
+  if (!clocks || clocks.length < 2) return '';
+  const hourly = (findings || []).some(f => /hourly|window/i.test(String(f.metric || '')) || (f.windows && f.windows.length));
+  if (hourly) return '';
+  return '订单按天汇总，拆不开 ' + clocks[0] + '–' + clocks[1] + '。上面的日均单量和利润是全天的，不是这个时段的。请先说这个时段每天大约几单。';
+}
 function offerFigure(d) {
   const findings = d.findings || [];
   const row = metric => findings.find(f => f.metric === metric && f.value != null);
@@ -780,8 +790,10 @@ function renderOffer(d) {
   const action = (d.actions || [])[0];
   const canConfirm = d.goal && d.goal.status !== 'confirmed' && current.data_mode === 'merchant';
   const asksExport = /导出|下载|后台|报表|csv/i.test(action?.title || '');
+  const said = [...document.querySelectorAll('.msg.user')].pop();
+  const windowNote = offpeakNote(said && said.textContent, d.findings);
   const spokenAsk = '不用导出。在下面直接说：最近一个月每天大约几单、营业额大约多少。';
-  const title = asksExport ? spokenAsk : (action?.title || (d.goal ? '这个目标先试一件事' : '这轮先不下结论'));
+  const title = windowNote ? '先告诉我这个时段每天大约几单。' : (asksExport ? spokenAsk : (action?.title || (d.goal ? '这个目标先试一件事' : '这轮先不下结论')));
   const spec = node('div', null, 'offer-spec');
   spec.append(node('span', offerSpec(d)));
   const edit = node('button', '✎');
@@ -795,11 +807,13 @@ function renderOffer(d) {
   const price = node('div', null, 'offer-price');
   const figure = offerFigure(d);
   price.append(node('b', figure.now), node('span', figure.was, 'was'));
-  const go = node('button', canConfirm ? '确认目标' : (action && !asksExport) ? '记下来' : '接着问', 'offer-go');
+  const go = node('button', canConfirm ? '确认目标' : (action && !asksExport && !windowNote) ? '记下来' : '接着问', 'offer-go');
   go.type = 'button';
   go.onclick = () => {
-    if (asksExport && !canConfirm) {
-      $('chatInput').value = '最近一个月每天大约  单，营业额大约  元。这是我先说的临时数，不是账本。';
+    if ((asksExport || windowNote) && !canConfirm) {
+      $('chatInput').value = windowNote
+        ? '这个时段每天大约  单。这是我先说的临时数，不是账本。'
+        : '最近一个月每天大约  单，营业额大约  元。这是我先说的临时数，不是账本。';
       $('chatInput').focus();
       return;
     }
@@ -850,7 +864,9 @@ function sendPrompt(text) {
       if (d.session_id) agentSessionId = d.session_id;
       const box=node('div',null,'msg ai');
       const spoken = leadSentences(merchantProse((d.summary || '').replace(/\*\*/g,'')));
+      const windowNote = offpeakNote(msg, d.findings);
       box.append(node('p', spoken.lead || '这轮没有形成可执行方案。'));
+      if (windowNote) box.append(node('p', windowNote));
       if (spoken.rest) {
         const more = node('details');
         more.append(node('summary', '展开说明'), node('p', spoken.rest));
