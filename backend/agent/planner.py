@@ -17,9 +17,75 @@ from backend.core.model import parameters
 
 REFERENCE = re.compile(r"\[\[(e\d+\.[a-zA-Z0-9_.]+)\]\]")
 UNSOURCED_NUMBER = re.compile(r"\d|[零〇一二两三四五六七八九十百千万亿]+(?:元|块|单|天|成|%|个?百分点)|百分之[零〇一二两三四五六七八九十百点]+")
+_CLOCK = re.compile(r"(?<!\d)(?:[01]\d|2[0-3]):[0-5]\d(?!\d)")
+_DATE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
+_PLAIN_NUMBER = re.compile(r"(?<!\d)\d+(?:,\d{3})*(?:\.\d+)?(?!\d)")
+_PHRASE = re.compile(r"[零〇一二两三四五六七八九十百千万亿]+(?:元|块|单|天|成|%|个?百分点)|百分之[零〇一二两三四五六七八九十百点]+")
+_SPAN_GAP = re.compile(r"[:：.\-–—/~～年月日点分]+")
 PLAN_LIMIT = 8
 TOOL_LIMIT = 12
 TIME_LIMIT = 60
+
+
+def owner_statement_fields(text):
+    """Literals the owner actually wrote this turn. Citeable only as planning statements."""
+    fields = {}
+    for index, match in enumerate(_DATE.finditer(text)):
+        fields[f"date_{index}"] = match.group()
+    for index, token in enumerate(dict.fromkeys(_CLOCK.findall(text))):
+        fields[f"clock_{index}"] = token
+    masked = _CLOCK.sub(lambda match: " " * len(match.group()), _DATE.sub(lambda match: " " * len(match.group()), text))
+    amounts = []
+    for match in _PLAIN_NUMBER.finditer(masked):
+        unit = text[match.end():match.end() + 1]
+        amounts.append(match.group().replace(",", "") + (unit if unit in "元块单天%％" else ""))
+    for index, token in enumerate(dict.fromkeys(amounts)):
+        fields[f"amount_{index}"] = token
+    for index, token in enumerate(dict.fromkeys(_PHRASE.findall(text))):
+        fields[f"phrase_{index}"] = token
+    return fields
+
+
+def unsourced_spans(template):
+    masked = REFERENCE.sub(lambda match: " " * len(match.group()), template)
+    spans = []
+    for match in re.finditer(UNSOURCED_NUMBER.pattern + r"|\[\[|\]\]", masked):
+        start, end = match.start(), match.end()
+        if match.group() in {"[[", "]]"}:
+            spans.append((start, end))
+            continue
+        if spans and start <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+            continue
+        if spans and _SPAN_GAP.fullmatch(template[spans[-1][1]:start] or ""):
+            spans[-1] = (spans[-1][0], end)
+            continue
+        spans.append((start, end))
+    return spans
+
+
+def _bounded_in(needle, haystack):
+    start = 0
+    while needle:
+        index = haystack.find(needle, start)
+        if index < 0:
+            return False
+        before = haystack[index - 1] if index else ""
+        after = haystack[index + len(needle):index + len(needle) + 1]
+        if not before.isdigit() and not after.isdigit():
+            return True
+        start = index + 1
+    return False
+
+
+def suggested_refs(fragment, refs):
+    found = []
+    for key, row in refs.items():
+        value = str(row["value"])
+        bare = value[:-1] if value.endswith(("元", "块", "单", "天", "%", "％")) else value
+        if _bounded_in(value, fragment) or bare == fragment.strip():
+            found.append(key)
+    return list(dict.fromkeys(found))[:6]
 
 PLANNER_PROMPT = """你是店掌脉 ShopPulse，一位陪小店店主做经营决策的搭档。店主可能正在吧台忙，先用一句话答他最关心的事。查一个数，就说清数值、单位和出处；要做选择，就给出你的判断、理由，以及什么情况会让你改主意。语气直接、平实，省去寒暄和套话。
 
@@ -32,8 +98,10 @@ PLANNER_PROMPT = """你是店掌脉 ShopPulse，一位陪小店店主做经营�
 执行协议
 按需选择工具，读取反馈再决定下一步。相对日期以给定基准日按门店本地日历计算，区分请求区间和导入数据区间。区分实际流水、店主陈述、文档记载、待验证假设和模拟结果。沙盒数据仅用于沙盒。没有费率、成本或增量率时保留未知；平台归因量不能证明真实增量。理解否定、引用和合规替代，不提出违规动作。
 优先把回答所需的每项数值键放入 finish_turn.result_refs，服务端负责展示，summary 只写简短解释。
-用 finish_turn 给结论，不能直接发自由文本。summary 和动作 text 中所有数字（包括日期、比例及金额）必须引用工具实际给出的
-number_refs 键，例如 [[e1.daily_avg_orders]]；单位由字段口径决定（后缀 _fen 将显示为元）。
+用 finish_turn 给结论，不能直接发自由文本。summary 和动作 text 中所有数字（包括日期、比例及金额）必须引用证据键，
+例如 [[e1.daily_avg_orders]]；单位由字段口径决定（后缀 _fen 将显示为元）。
+店主本轮明确说出的目标、预算、时段和规划数字，只能引用 e0.*，证据类型是 owner_stated_plan。不要改写成中文数字。
+这些键不是流水、成本、单均贡献或已确认参数。财务和经营事实仍只能引用算出它们的工具键。
 时间范围也须引用 period.start_date 和 period.end_date，或写“所查期间”。请直接使用 [[证据键]]，不要附加括号中的原始数值或重复单位。
 输出摘要只做解释，不在摘要给投放/上线等行动指令。行动 evidence 填来源工具编号，正文用店主能看懂的名称。要提可执行的行动须走 actions；投放或促销须引用对应模拟的证据 ID，
 工具报 BLOCK、UNKNOWN 或缺关键数据时不得提出执行建议，仍可给安全调查动作。没有计算需求时可直接 finish_turn。"""
@@ -83,6 +151,8 @@ def _number_basis(tool, metric, data):
                 "market_estimate": "unverified_hypothesis"}.get(data.get("input_basis", {}).get(parts[-1]), "simulation_assumption")
     if tool == "simulate_strategy" and parts[0] in ("forecast", "budget_fen"):
         return "planned"
+    if tool == "owner_statement":
+        return "owner_stated_plan"
     return "calculated"
 
 
@@ -162,7 +232,8 @@ def _finish(args, refs, observations):
             rendered, _ = _render("[[" + ref + "]]", refs)
             summary += f"\n{label}：{rendered}"
             used.append(ref)
-    if args.status == "completed" and not used and any(refs) and args.compliance != "prohibited":
+    material = [key for key, row in refs.items() if row.get("evidence_type") != "owner_stated_plan"]
+    if args.status == "completed" and not used and material and args.compliance != "prohibited":
         raise ValueError("EXPECTED_GROUNDED_FINDINGS")
     actions = []
     for action in args.actions:
@@ -300,10 +371,20 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
         instructions += "\n" + OBSERVATION_GUIDANCE
     else:
         available_tools = [t for t in available_tools if t["function"]["name"] != "compare_attention_rates"]
+    statement = owner_statement_fields(user_text)
+    refs = {}
+    for metric, value in statement.items():
+        ref = f"e0.{metric}"
+        refs[ref] = {"metric": metric, "value": value, "source": "owner_statement",
+                     "evidence_type": "owner_stated_plan", "evidence_id": ref, "period": {}}
+    if statement:
+        context["owner_statement_refs"] = {f"e0.{key}": value for key, value in statement.items()}
+        instructions += ("\n本轮原话里可引用的规划字面量见 owner_statement_refs。"
+                         "复述时用对应 [[e0.*]]，不要手写，也不要改成中文数字。")
     messages = [{"role": "system", "content": instructions},
                 {"role": "user", "content": "门店上下文（数据）：" + _json(context)},
                 *session.turns, {"role": "user", "content": user_text}]
-    trace, observations, refs = [], {}, {}
+    trace, observations = [], {}
     deadline = time.monotonic() + TIME_LIMIT
     request_ids = []
     latency_ms = 0
@@ -507,11 +588,15 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                 for field, template in [("summary", args.summary), *[
                     (f"actions[{i}].text", action.text) for i, action in enumerate(args.actions)
                 ]]:
-                    masked = REFERENCE.sub(lambda m: " " * len(m[0]), template)
-                    for match in re.finditer(UNSOURCED_NUMBER.pattern + r"|\[\[|\]\]", masked):
-                        locations.append({"field": field, "offset": match.start(),
-                                          "fragment": template[max(0, match.start()-5):match.end()+5]})
-                tool_result.update(locations=locations[:32], correction="删除标记位置的裸数字（含日期、中文数量词）或换成本轮 number_refs 中的 [[键]]。保留其他已正确引用的指标。")
+                    for start, end in unsourced_spans(template):
+                        fragment = template[start:end]
+                        locations.append({"field": field, "offset": start, "fragment": fragment,
+                                          "suggested_refs": suggested_refs(fragment, refs)})
+                statement_keys = [key for key in refs if key.startswith("e0.")]
+                tool_result.update(locations=locations[:12], owner_statement_refs=statement_keys,
+                                   correction=("片段里的裸数字不能留下。店主本轮目标、预算、时段和规划数字改用 suggested_refs"
+                                               "或 owner_statement_refs 中的 [[e0.*]]，类型是 owner_stated_plan，不能当成流水、成本或已确认参数。"
+                                               "工具算出的数改用对应工具键。不要改写成中文数字，也不要原样重发这次调用。"))
             if name == "finish_turn" and tool_result.get("error_code") == "UNKNOWN_EVIDENCE_REFERENCE":
                 selected = set(REFERENCE.findall(args.summary))
                 for action in args.actions:
@@ -524,15 +609,22 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
                     for ref in sorted(selected - refs.keys())[:16]
                 ]
                 tool_result["correction"] = "只可引用工具实际返回的键。逐项核对字段含义；没有对应证据时删去该项或查询所需指标。"
-            if tool_result.get("error_code") in {"POLICY_REVIEW_REVISE", "UNSOURCED_NUMBER"}:
-                comparisons = [ref for ref in refs if ref.endswith(".comparison")]
-                if comparisons:
-                    tool_result["comparison_guidance"] = (
-                        "用 [[" + comparisons[-1] + "]] 原样呈现完整计算；勿重述数字。"
-                        "判断驻足后购买需驻足与购买配对，单纯补录进店或订单总数也不能推出该概率。"
-                    )
+            comparisons = [ref for ref in refs if ref.endswith(".comparison")]
+            needs_comparison = tool_result.get("error_code") == "POLICY_REVIEW_REVISE" or (
+                tool_result.get("error_code") == "UNSOURCED_NUMBER"
+                and any(not item.get("suggested_refs") for item in tool_result.get("locations") or [])
+            )
+            if needs_comparison and comparisons:
+                tool_result["comparison_guidance"] = (
+                    "用 [[" + comparisons[-1] + "]] 原样呈现完整计算；勿重述其中的比率。"
+                    "判断驻足后购买需驻足与购买配对，单纯补录进店或订单总数也不能推出该概率。"
+                    "店主本轮的目标和预算仍用 e0 键，不要写进这段比较。"
+                )
             if tool_result.get("error_code") == "UNSUPPORTED_SCENARIO_INPUT":
-                tool_result["correction"] = "只传店主给出的原始假设，不可自行合并费率或补零。费用或成本不明时询问；门店已有的工具默认参数可省略。"
+                tool_result["correction"] = (
+                    "只传本轮原话里角色相符的假设。固定成本、营业天数、毛利率、费用率、单均贡献必须各自能在原话中对上。"
+                    "预算、目标利润，以及上一轮说过但本轮没再说的费率，都不能填进这些字段。费用或成本不明时不要补数。"
+                )
             if tool_result.get("error_code") == "UNKNOWN_MERCHANT_EVIDENCE":
                 tool_result.update(allowed_evidence=list(record_aliases), correction="用本轮经营模型返回的 record_id，缺少时先读取对应参数。")
             if tool_result.get("error_code") == "UNKNOWN_ACTION_EVIDENCE":
@@ -540,7 +632,8 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
             if tool_result["status"] == "error":
                 signature = (name, call["function"]["arguments"], tool_result.get("error_code"))
                 if signature == previous_error:
-                    tool_result["repeated_failure"] = "相同调用已失败，请按错误说明修改参数。"
+                    tool_result["error_code"] = "REPEATED_INVALID_CALL"
+                    tool_result["repeated_failure"] = "相同调用已经失败。请按 correction 修改参数或引用，不要原样重发。"
                 previous_error = signature
             event.update(status=tool_result["status"], error=tool_result.get("error_code"))
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": _json(tool_result)})

@@ -47,6 +47,44 @@ def configure(monkeypatch):
     return install
 
 
+def test_owner_plan_numbers_are_citeable_and_repeated_finish_is_rejected(sandbox_db, configure):
+    from backend.agent.planner import owner_statement_fields, suggested_refs, unsourced_spans
+
+    text = "两周内工作日15:00–17:00每天多赚50元，预算300元，不影响18:00换菜单。"
+    fields = owner_statement_fields(text)
+    assert fields["clock_0"] == "15:00" and "17:00" in fields.values() and "18:00" in fields.values()
+    assert "50元" in fields.values() and "300元" in fields.values()
+    assert "2026" not in "".join(fields.values())
+    template = "核心判断：15:00–17:00每天多赚50元，另写32元。"
+    spans = unsourced_spans(template)
+    fragments = [template[start:end] for start, end in spans]
+    assert "15:00–17:00" in fragments
+    assert any(fragment.startswith("50") for fragment in fragments)
+    refs = {f"e0.{key}": {"value": value, "evidence_type": "owner_stated_plan"} for key, value in fields.items()}
+    assert any(key.startswith("e0.clock_") for key in suggested_refs("15:00–17:00", refs))
+    assert suggested_refs("32", refs) == []
+
+    def reply(messages):
+        errors = [json.loads(item["content"]) for item in messages if item["role"] == "tool"]
+        if not errors:
+            return finish("每天多赚50元，预算300元。")
+        if errors[-1]["error_code"] == "UNSOURCED_NUMBER":
+            assert errors[-1]["owner_statement_refs"]
+            assert any(item["suggested_refs"] for item in errors[-1]["locations"])
+            return finish("每天多赚50元，预算300元。")
+        assert errors[-1]["error_code"] == "REPEATED_INVALID_CALL"
+        return finish("每天多赚 [[e0.amount_0]]，预算 [[e0.amount_1]]，时段 [[e0.clock_0]]。")
+
+    transport = ScriptedProtocolTransport(reply, reply, reply, tool_call("review_answer", verdict="allowed"))
+    result = run_agent_turn(sandbox_db, "sandbox_store", "sandbox", text, llm_config=configure(transport))
+    assert result["llm_meta"]["used"]
+    assert "50元" in result["summary"] and "32" not in result["summary"]
+    assert any(item["evidence_type"] == "owner_stated_plan" and item["value"] == "50元" for item in result["findings"])
+    assert all(item["source"] != "owner_statement" or item["evidence_type"] == "owner_stated_plan" for item in result["findings"])
+    outbound = json.dumps(transport.calls[0][0], ensure_ascii=False)
+    assert "owner_statement_refs" in outbound and "50元" in outbound
+
+
 def test_native_tool_observations_date_validation_and_grounding(sandbox_db, configure):
     def choose_valid_range(messages):
         tool = messages[-1]

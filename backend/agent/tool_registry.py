@@ -269,6 +269,46 @@ def compare_attention_rates(records, first, second):
             "basis": "时段汇总人次，无法据此计算驻足者后续购买的概率"}
 
 
+_ROLE_MARK = {
+    "monthly_fixed_cost_yuan": ("固定", "房租", "租金"),
+    "gross_margin_rate": ("毛利",),
+    "additional_variable_fee_rate": ("费用", "费率", "扣点"),
+    "contribution_margin_rate": ("贡献率", "贡献利润率"),
+    "avg_contribution_profit_yuan": ("单均", "每单", "每杯贡献", "客单"),
+    "planned_daily_ad_spend_yuan": ("广告", "投广", "推广费"),
+}
+
+
+def _quoted_forms(field, value):
+    number = Decimal(str(value))
+    if field.endswith("_rate"):
+        percent = (number * 100).quantize(Decimal("0.01"))
+        shown = str(int(percent)) if percent == percent.to_integral_value() else format(percent.normalize(), "f")
+        return (
+            re.compile(rf"(?<!\d){re.escape(shown)}(?:\.0+)?\s*[%％]"),
+            re.compile(rf"(?<!\d){re.escape(format(number.normalize(), 'f'))}(?!\d)"),
+        )
+    if number == number.to_integral_value():
+        return (re.compile(rf"(?<!\d){re.escape(str(int(number)))}(?!\d)"),)
+    return (re.compile(rf"(?<!\d){re.escape(format(number.normalize(), 'f'))}(?!\d)"),)
+
+
+def _scenario_quote_supports(field, value, text):
+    """A scenario input is allowed only when this turn's wording gives it that role."""
+    for pattern in _quoted_forms(field, value):
+        for match in pattern.finditer(text):
+            if field == "operating_days_per_month":
+                before = text[max(0, match.start() - 8):match.start()]
+                follows_day = text[match.end():match.end() + 2].startswith("天")
+                if follows_day or ("营业" in before and "营业额" not in before):
+                    return True
+                continue
+            window = text[max(0, match.start() - 16):match.end() + 16]
+            if any(mark in window for mark in _ROLE_MARK.get(field, ())):
+                return True
+    return False
+
+
 def _quoted_numbers(quote):
     values = set()
     for match in re.finditer(r"-?\d+(?:,\d{3})*(?:\.\d+)?\s*(?:万|%)?", quote):
@@ -458,9 +498,7 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
     if name == "remember_business_fact":
         return _remember(session, args, user_text)
     if name == "simulate_store_break_even":
-        # Evidence in a tool output cannot establish a scenario input the owner never gave.
-        quotes = [user_text] + [m["content"] for m in session.turns if m["role"] == "user"]
-        provided = set().union(*(_quoted_numbers(text) for text in quotes))
+        # Only the current message can introduce a scenario rate. A previous turn's 5% does not carry over.
         supplied = args.model_dump(exclude_none=True)
         stored_basis = {}
         current_date = date.today().isoformat()
@@ -469,7 +507,7 @@ def _dispatch(conn, store, session, name, args, user_text, faults):
                      and (not p["valid_from"] or p["valid_from"] <= current_date)
                      and (not p["valid_through"] or p["valid_through"] >= current_date)]
         for field, value in supplied.items():
-            if Decimal(str(value)) in provided:
+            if _scenario_quote_supports(field, value, user_text):
                 continue
             matches = [p for p in confirmed if p["key"].split(".")[-1] == field]
             if len(matches) == 1 and value == matches[0]["value"]:
