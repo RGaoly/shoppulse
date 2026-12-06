@@ -174,6 +174,33 @@ def test_review_rejection_prevents_advice_and_timeouts_do_not_invent_output(sand
     assert not result["actions"]
 
 
+def test_ssl_eof_is_reported_as_model_connection_failure(sandbox_db, configure, monkeypatch):
+    import ssl
+
+    class LostOpener:
+        def open(self, request, timeout):
+            raise ssl.SSLEOFError("EOF occurred in violation of protocol")
+
+    monkeypatch.setattr(llm_client.urllib.request, "build_opener", lambda *args: LostOpener())
+    with pytest.raises(llm_client.LLMCallError) as caught:
+        llm_client._post_chat_completions(
+            {"provider": "deepseek", "api_key": "protocol-only",
+             "base_url": "https://api.deepseek.com", "model": "deepseek-flash"},
+            [{"role": "user", "content": "介绍一下我这家店"}],
+        )
+    assert caught.value.error_source == "upstream_connection"
+
+    def disconnected(_):
+        raise caught.value
+
+    result = run_agent_turn(sandbox_db, "sandbox_store", "sandbox", "介绍一下我这家店",
+                            llm_config=configure(ScriptedProtocolTransport(disconnected, disconnected)))
+    assert result["llm_meta"]["fallback_reason"] == "upstream_connection"
+    assert result["summary"] == "现在连不上模型服务，请检查网络连接后重试。已保存的资料还在，没有改价、发券或投放。"
+    assert "这轮没能核对完" not in result["summary"]
+    assert not result["actions"]
+
+
 def test_server_credentials_are_bound_to_configured_provider(monkeypatch):
     monkeypatch.setenv("SHOPPULSE_LLM_PROVIDER", "deepseek")
     monkeypatch.setenv("SHOPPULSE_LLM_API_KEY", "local-test-placeholder")

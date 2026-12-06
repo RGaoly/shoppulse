@@ -653,10 +653,17 @@ def run_agent_turn(
         except (TypeError, AttributeError, KeyError, IndexError):
             failure = "invalid_model_response"
         staged = any(e["stage"] == "draft_saved" for e in agent_trace)
+        connection_failed = failure in {
+            "proxy_or_network", "upstream_timeout", "upstream_disconnected", "upstream_connection",
+        }
+        summary = (
+            "现在连不上模型服务，请检查网络连接后重试。已保存的资料还在，没有改价、发券或投放。"
+            if connection_failed else
+            "这轮没能核对完。没有改价、发券或投放。可以再问一次，或先看右侧本店已有的数。"
+        )
         fallback = {
             "intent": "clarification_needed", "diagnosis_status": "partial", "decision": "needs_data",
-            "summary": "这轮没能核对完。没有改价、发券或投放。可以再问一次，或先看右侧本店已有的数。"
-                       + ("已记下的参数还在草稿里，等你确认。" if staged else ""),
+            "summary": summary + ("已记下的参数还在草稿里，等你确认。" if staged else ""),
             "findings": [], "rule_hits": [], "actions": [], "missing_fields": [],
             "tool_trace": [], "agent_trace": agent_trace + [{"stage": "failure", "reason": failure}],
             "data_mode": data_mode, "snapshot_id": store["snapshot_id"],
