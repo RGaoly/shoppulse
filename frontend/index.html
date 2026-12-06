@@ -72,6 +72,7 @@
   .lab-only { display: none; }
   body.lab-mode .lab-only { display: block; }
   body.lab-mode .scenario-grid.lab-only { display: grid; }
+  body.lab-mode .owner-rule { display: none; }
   .ch-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 0 16px 12px; border-bottom: 1px solid var(--border); }
   .ch-item { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 7px 8px; text-align: center; font-size: 12px; }
   .panel,.kpi,.msg,.chat-input input,.field-row input {min-width:0}
@@ -430,5 +431,6 @@
 </div>
 
 <div role="status" class="notice" hidden id="notice"></div>
+<script src="/static/merchant_text.js"></script>
 <script src="/static/app.js"></script>
 </body></html>

@@ -24,11 +24,13 @@ def _classify_intent(message: str, has_time_slot: bool = False) -> Dict[str, Any
     if check_compliance_violation(text):
         return {"intent": "compliance_violation", "sub_intent": None}
 
+    # Clarification chips are natural language and may contain spaces around numbers or keywords.
+    compact = re.sub(r"\s+", "", text)
     has_time = has_time_slot or any(
-        k in text for k in ["这周", "本周", "近7天", "近七天", "上周", "今天", "昨日", "昨天", "近3天", "11月", "最近一周", "刚上线", "1天"]
+        k in compact for k in ["这周", "本周", "近7天", "近七天", "上周", "今天", "昨日", "昨天", "近3天", "11月", "最近一周", "刚上线", "1天"]
     )
     has_channel_or_metric = any(
-        k in text for k in ["抖音", "美团", "淘宝闪购", "闪购", "外卖", "线下", "保本", "利润", "毛利", "亏", "套餐", "bundle", "Bundle", "组货", "投广", "本地推", "广告", "达人", "库存", "缺货", "降价", "满减"]
+        k in compact for k in ["抖音", "美团", "淘宝闪购", "闪购", "外卖", "线下", "保本", "利润", "毛利", "亏", "套餐", "bundle", "Bundle", "组货", "投广", "本地推", "广告", "达人", "库存", "缺货", "降价", "满减"]
     )
 
     # Ads decision
@@ -598,7 +600,22 @@ def run_offline_turn(
                 "execution_mode": "manual_confirm",
             })
         else:
-            summary_parts.append("已完成当前门店数据核验，请结合右侧仪表盘与规则提示执行下一步动作。")
+            summary_parts.append("以下为当前查询期的全店经营数字。" if sdata else "已完成当前门店数据核验，请结合右侧仪表盘与规则提示执行下一步动作。")
+
+    if intent == "revenue_decline" and sdata.get("daily_avg_orders") is not None:
+        existing_summary = " ".join(summary_parts)
+        period_parts = []
+        if "日均" not in existing_summary:
+            period_parts.append(f"全店日均 {sdata['daily_avg_orders']} 单")
+        if "净收入" not in existing_summary and sdata.get("net_revenue_fen") is not None:
+            period_parts.append(f"净收入 **¥{sdata['net_revenue_fen']/100:.2f}**")
+        if "单均贡献利润" not in existing_summary and sdata.get("avg_contribution_profit_fen") is not None:
+            period_parts.append(f"单均贡献利润 **¥{sdata['avg_contribution_profit_fen']/100:.2f}**")
+        if "日经营利润" not in existing_summary and sdata.get("daily_operating_profit_fen") is not None:
+            profit = sdata["daily_operating_profit_fen"]
+            period_parts.append(f"日经营利润 **−¥{abs(profit)/100:.2f}**" if profit < 0 else f"日经营利润 **¥{profit/100:.2f}**")
+        if period_parts:
+            summary_parts.append("当前查询期" + "，".join(period_parts) + "。以上数字来自本店订单与成本记录。")
 
     if sdata.get("history_days_present") is not None and sdata["history_days_present"] < 3:
         summary_parts.append(f"【样本不足提示】当前仅有 {sdata['history_days_present']} 天数据（不足 3 天对比门槛），已触发 R008，禁止做长期趋势外推。")

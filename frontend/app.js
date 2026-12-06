@@ -297,7 +297,12 @@ function applyPatch() {
     await dashboard();
   });
 }
-function ruleLine(r) { return node('div',r.rule_id+' '+r.status+' · '+r.message); }
+function ruleLine(r) {
+  const line = node('div');
+  line.append(node('span', MerchantText.merchantRuleText(r), 'owner-rule'));
+  line.append(node('span', r.rule_id + ' ' + r.status + ' · ' + r.message, 'lab-only'));
+  return line;
+}
 function openMerchantWorkspace() {
   return perform(async () => {
     const store = await post('/api/merchant', {});
@@ -463,9 +468,7 @@ const metricLabels = {
   baseline_break_even_orders: '档案里的保本单量', dynamic_break_even_orders: '按当前数算出的保本单量',
 };
 function merchantProse(text) {
-  return String(text || '')
-    .replace(/(少了|减少了|下降了|下跌了|下滑了|少)\s*¥-/g, '$1 ¥')
-    .replace(/¥-(\d)/g, '−¥$1');
+  return MerchantText.merchantProse(text);
 }
 function findingName(metric, finding) {
   if (finding && parameterNames[finding.record_key]) return parameterNames[finding.record_key];

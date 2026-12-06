@@ -54,3 +54,25 @@ def test_t5_data_mutation_reverses_ads_decision():
     r_b = run_agent_turn(c, "sb", "sandbox", "这周花300元投巨量本地推需要多少单回本？")
     assert r_b["decision"] != "blocked"
     assert r_b["ads_card"]["breakeven_incremental_redemptions"] is not None
+
+
+def test_each_clarification_option_progresses_to_its_diagnosis():
+    c = get_connection(":memory:")
+    init_db(c)
+    load_sandbox_scenario(c, "scenario_b", "sb")
+    cases = [
+        ("看近 7 天全店营业额下滑归因与明日动作", "revenue_decline"),
+        ("查这周淘宝闪购和美团为什么单多不赚钱", "profit_erosion"),
+        ("帮我算今天卖多少单才能保本", "break_even_check"),
+        ("评估这周适不适合花 300 元投巨量本地推", "ads_decision"),
+    ]
+    for message, expected_intent in cases:
+        res = run_agent_turn(c, "sb", "sandbox", message)
+        assert res["intent"] == expected_intent, message
+        assert res["diagnosis_status"] != "needs_clarification", message
+        if expected_intent == "revenue_decline":
+            assert "日均" in res["summary"] and "净收入" in res["summary"]
+            assert res["summary"].count("日均") == 1
+            assert res["summary"].count("日经营利润") == 1
+            assert "已完成当前门店数据核验" not in res["summary"]
+            assert any(f["metric"] == "daily_avg_orders" for f in res["findings"])
