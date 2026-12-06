@@ -106,7 +106,12 @@ function testLlm() {
     }
   }, 'llmOut', '正在测试模型连通性…');
 }
-const money = fen => fen == null ? '还没数' : '¥' + (fen / 100).toFixed(2);
+const money = fen => {
+  if (fen == null) return '还没数';
+  const yuan = fen / 100;
+  const text = Math.abs(yuan).toFixed(2);
+  return yuan < 0 ? '−¥' + text : '¥' + text;
+};
 const percent = n => n == null ? '不可计算' : (n * 100).toFixed(2) + '%';
 function node(tag, value, cls) {
   const el = document.createElement(tag);
@@ -452,6 +457,8 @@ const metricLabels = {
   'delta_vs_compare.net_revenue_delta_fen': '比对照期净收入', 'delta_vs_compare.net_revenue_delta_pct': '净收入变化',
   'period.start_date': '开始日期', 'period.end_date': '结束日期', impressions_delta_pct: '曝光变化',
   redemption_rate: '核销率', 'ops_inventory.on_time_rate': '准时率',
+  history_days_present: '有订单的天数', daily_avg_orders: '日均订单',
+  baseline_break_even_orders: '档案里的保本单量', dynamic_break_even_orders: '按当前数算出的保本单量',
 };
 function merchantProse(text) {
   return String(text || '')
@@ -466,7 +473,9 @@ function findingName(metric, finding) {
   if (text.endsWith('budget_yuan')) return '预算';
   if (text.endsWith('target_incremental_profit_yuan')) return '想多赚';
   if (text.endsWith('operating_days_per_month')) return '每月营业天数';
-  if (text.startsWith('amount_') || text.startsWith('phrase_') || text.startsWith('clock_')) return '你这轮说的';
+  if (text.endsWith('history_days_present')) return '有订单的天数';
+  if (text.startsWith('amount_') || text.startsWith('phrase_') || text.startsWith('clock_')) return '你这轮说的数字';
+  if (text.endsWith('.value')) return '本店记下的数';
   const parts = text.split('.');
   if (parts[0] === 'by_channel' && parts[2] === 'avg_contribution_profit_fen') return (channels[parts[1]] || '该渠道') + '单均贡献';
   if (parts[0] === 'channel_funnel' && parts[2] === 'delta') return (channels[parts[1]] || '该渠道') + '订单变化';
@@ -768,7 +777,9 @@ function renderOffer(d) {
   top.append(node('span', d.goal?.status === 'confirmed' ? '目标已确认' : '待你确认'));
   const action = (d.actions || [])[0];
   const canConfirm = d.goal && d.goal.status !== 'confirmed' && current.data_mode === 'merchant';
-  const title = action?.title || (d.goal ? '这个目标先试一件事' : '这轮先不下结论');
+  const asksExport = /导出|下载|后台|报表|csv/i.test(action?.title || '');
+  const spokenAsk = '不用导出。在下面直接说：最近一个月每天大约几单、营业额大约多少。';
+  const title = asksExport ? spokenAsk : (action?.title || (d.goal ? '这个目标先试一件事' : '这轮先不下结论'));
   const spec = node('div', null, 'offer-spec');
   spec.append(node('span', offerSpec(d)));
   const edit = node('button', '✎');
@@ -782,9 +793,14 @@ function renderOffer(d) {
   const price = node('div', null, 'offer-price');
   const figure = offerFigure(d);
   price.append(node('b', figure.now), node('span', figure.was, 'was'));
-  const go = node('button', canConfirm ? '确认目标' : action ? '记下来' : '接着问', 'offer-go');
+  const go = node('button', canConfirm ? '确认目标' : (action && !asksExport) ? '记下来' : '接着问', 'offer-go');
   go.type = 'button';
   go.onclick = () => {
+    if (asksExport && !canConfirm) {
+      $('chatInput').value = '最近一个月每天大约  单，营业额大约  元。这是我先说的临时数，不是账本。';
+      $('chatInput').focus();
+      return;
+    }
     if (!canConfirm && !action) {
       $('chatInput').focus();
       return;
@@ -898,7 +914,8 @@ function sendPrompt(text) {
   },null,'正在核对…');
 }
 function guardText(g) {
-  return [g.final_status,...g.rule_hits.map(r => r.rule_id+' '+r.message)].join(' · ');
+  const status = {PASS:'可以按这个算法', WARN:'先看提醒', RESTRICT:'有限制', BLOCK:'不能这么做', UNKNOWN:'还缺条件'}[g.final_status] || '已核对';
+  return [status, ...g.rule_hits.map(r => r.message)].filter(Boolean).join(' · ');
 }
 function runBundleSim() {
   return perform(async () => {
@@ -915,7 +932,8 @@ function runBundleSim() {
     const discApplied = promotion !== 'threshold' || req.proposed_price_yuan >= req.threshold_yuan;
     if (discApplied && req.merchant_discount_yuan > req.proposed_price_yuan) throw Error('商家承担优惠不能超过标价。');
     const d=await post('/api/simulate/bundle',req), s=d.simulation.data;
-    $('bundleOut').replaceChildren(node('strong',guardText(d.guardrail)),node('div','实收 '+money(s.net_revenue_fen)+' · 原料 '+money(s.bom_cost_fen)+' · 单品包材 '+money(s.item_packaging_fen)+' · 整单包材 '+money(s.order_packaging_fen)),
+    const picked = [...$('skuInputs').querySelectorAll('input')].filter(el => Number(el.value) > 0).map(el => el.previousSibling.textContent.replace('（不可售）','') + ' × ' + el.value);
+    $('bundleOut').replaceChildren(node('strong',guardText(d.guardrail)),node('div',picked.join('，')),node('div','实收 '+money(s.net_revenue_fen)+' · 原料 '+money(s.bom_cost_fen)+' · 单品包材 '+money(s.item_packaging_fen)+' · 整单包材 '+money(s.order_packaging_fen)),
       node('div','技术费 '+money(s.tech_fee_fen)+' · 履约 '+money(s.fulfillment_fee_fen)),node('strong','每笔贡献利润 '+money(s.contribution_profit_pre_ad_fen)+' · 贡献率 '+percent(s.margin_rate)));
   },'bundleOut');
 }

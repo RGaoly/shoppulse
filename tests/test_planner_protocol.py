@@ -206,6 +206,12 @@ def test_saved_contacts_stay_local_in_context_and_tool_results(sandbox_db, confi
         assert "Open afternoons" in outbound
 
 
+def test_goal_prompt_asks_the_owner_to_speak_missing_sales():
+    from backend.agent.planner import GOAL_PLAN_PROMPT
+    assert "不要要求导出" in GOAL_PLAN_PROMPT
+    assert "每天大约几单" in GOAL_PLAN_PROMPT
+
+
 def test_unfinished_model_still_hands_the_owner_checked_numbers(sandbox_db, configure):
     text = "两周每天多赚50元，预算300元。先给方案，先别执行。"
     unfinished = finish("每天多赚50元，另写123456单。")
