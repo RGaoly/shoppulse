@@ -23,6 +23,7 @@ _DATE = re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
 _PLAIN_NUMBER = re.compile(r"(?<!\d)\d+(?:,\d{3})*(?:\.\d+)?(?!\d)")
 _PHRASE = re.compile(r"[零〇一二两三四五六七八九十百千万亿]+(?:元|块|单|天|成|%|个?百分点)|百分之[零〇一二两三四五六七八九十百点]+")
 _SPAN_GAP = re.compile(r"[:：.\-–—/~～年月日点分]+")
+_OUTLINE = re.compile(r"(^|[\n。；])([ \t]*)\d{1,2}(?=[、.．)）])|[（(]\d{1,2}[)）]|第\d{1,2}(?=[步项点条])", re.M)
 PLAN_LIMIT = 8
 TOOL_LIMIT = 12
 TIME_LIMIT = 60
@@ -47,8 +48,13 @@ def owner_statement_fields(text):
     return fields
 
 
+def _mask_outline(template):
+    """List numbers are not financial facts and do not need a citation."""
+    return _OUTLINE.sub(lambda match: " " * len(match.group()), template)
+
+
 def unsourced_spans(template):
-    masked = REFERENCE.sub(lambda match: " " * len(match.group()), template)
+    masked = REFERENCE.sub(lambda match: " " * len(match.group()), _mask_outline(template))
     spans = []
     for match in re.finditer(UNSOURCED_NUMBER.pattern + r"|\[\[|\]\]", masked):
         start, end = match.start(), match.end()
@@ -107,7 +113,9 @@ PLANNER_PROMPT = """你是店掌脉 ShopPulse，一位陪小店店主做经营�
 输出摘要只做解释，不在摘要给投放/上线等行动指令。行动 evidence 填来源工具编号，正文用店主能看懂的名称。要提可执行的行动须走 actions；投放或促销须引用对应模拟的证据 ID，
 工具报 BLOCK、UNKNOWN 或缺关键数据时不得提出执行建议，仍可给安全调查动作。没有计算需求时可直接 finish_turn。
 
-店主提出目标或要经营方案时：同一轮并行调用 register_owner_goal、资料检索、经营模型和目录。随后用 evaluate_owner_goal 计算保本和缺口。缺销售流水、固定成本或单均贡献就写明无法确定，只用本轮明确假设做有条件计算，并说明换假设结果会变。预算不能超过目标上限。回答按这个顺序：判断能否证实、缺口和保本口径、最值得先试的一项、为何适合该店和该时段、明天怎么准备、可比基线、每天要记的数、继续和停止阈值、待店主确认的事项。文档引用写标题和段落。候选保持待确认。不要投放、改价、发券，也不要说已经执行或已经确认。"""
+只有店主明确要一个目标或经营方案时，才走目标规划；“没多赚、不多赚”是在问事实，不是在下达目标。"""
+
+GOAL_PLAN_PROMPT = """本轮是目标规划。同一轮并行调用 register_owner_goal、资料检索、经营模型和目录。随后只调用一次 evaluate_owner_goal；已经返回缺口时不要再调用 simulate_store_break_even。缺销售流水、固定成本或单均贡献就写明无法确定，只用本轮明确假设做有条件计算。预算不能超过目标上限。分点用文字，不要写阿拉伯数字序号，也不要写“第1段、两成、一块”。回答顺序：判断能否证实、缺口和保本口径、最值得先试的一项、为何适合该店和该时段、明天怎么准备、可比基线、每天要记的数、继续和停止阈值、待店主确认的事项。候选保持待确认。不要投放、改价、发券，也不要说已经执行或已经确认。"""
 
 MODEL_READ_GUIDANCE = "读取资料时用自然语言逐项回答，引用 parameters 的 value 键（包括时间），说明记录含义及实际确认状态。"
 OBSERVATION_GUIDANCE = "需要比较时段关注率必须调用 compare_attention_rates，优先直接引用 comparison 完整计算凭据（含窗口、分子、分母、方向和差值），回执已含比较结果与逐人转化的局限，只问这两件事时直接用该引用作摘要，无需补充行动。汇总进店数、成交单数不能补足逐人关联。"
@@ -150,7 +158,7 @@ def _number_basis(tool, metric, data):
         return "simulation_assumption" if data.get("basis") == "assumption" else "user_stated"
     if parts[0] == "scenario_inputs":
         return {"scenario_input": "simulation_assumption", "merchant_stated": "user_stated",
-                "store_profile": "observed", "actual": "observed", "user_stated": "user_stated",
+                "store_profile": "store_profile", "actual": "observed", "user_stated": "user_stated",
                 "market_estimate": "unverified_hypothesis"}.get(data.get("input_basis", {}).get(parts[-1]), "simulation_assumption")
     if tool == "simulate_strategy" and parts[0] in ("forecast", "budget_fen"):
         return "planned"
@@ -166,7 +174,7 @@ def _number_basis(tool, metric, data):
 
 
 def _render(template, refs):
-    literals = REFERENCE.sub("", template)
+    literals = _mask_outline(REFERENCE.sub("", template))
     if UNSOURCED_NUMBER.search(literals) or "[[" in literals or "]]" in literals:
         raise ValueError("UNSOURCED_NUMBER")
     used = []
@@ -225,7 +233,7 @@ def _requested_scope(conn, store, start_date, end_date):
 def _audit_plan(store, user_text, summary, used_refs, refs, trace, session):
     if re.search(r"已投放|已改价|已发券|已执行|已经执行|已经上线|已确认目标|目标已确认|已授权执行", summary):
         raise ValueError("CLAIMED_EXECUTION")
-    asks_for_plan = re.search(r"多赚|不亏|预算|经营方案|先给方案|做到.{0,8}单|订单目标", user_text)
+    asks_for_plan = re.search(r"(?<![没不])多赚|不亏|预算|经营方案|先给方案|做到.{0,8}单|订单目标", user_text)
     recalls_goal = re.search(r"已保存的目标|刚才的目标|我的目标|继续这个目标|目标是什么", user_text)
     if store["data_mode"] != "merchant" or not (asks_for_plan or recalls_goal):
         return
@@ -382,6 +390,10 @@ def _execute_plan(conn, store, message, cfg, start_date, end_date, session, faul
     context = _requested_scope(conn, store, start_date, end_date)
     context["business_model"] = session.model()
     instructions = PLANNER_PROMPT
+    if store["data_mode"] == "merchant" and re.search(
+            r"(?<![没不])多赚|不亏|预算|经营方案|先给方案|做到.{0,8}单|订单目标|已保存的目标|刚才的目标|我的目标",
+            user_text):
+        instructions += "\n" + GOAL_PLAN_PROMPT
     available_tools = tool_definitions()
     docs = []
     compare_available = False

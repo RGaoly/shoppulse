@@ -59,6 +59,7 @@ def test_owner_plan_numbers_are_citeable_and_repeated_finish_is_rejected(sandbox
     spans = unsourced_spans(template)
     fragments = [template[start:end] for start, end in spans]
     assert "15:00–17:00" in fragments
+    assert unsourced_spans("1、先看判断。\n2.再看缺口。（3）最后确认。") == []
     assert any(fragment.startswith("50") for fragment in fragments)
     refs = {f"e0.{key}": {"value": value, "evidence_type": "owner_stated_plan"} for key, value in fields.items()}
     assert any(key.startswith("e0.clock_") for key in suggested_refs("15:00–17:00", refs))

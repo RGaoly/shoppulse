@@ -477,9 +477,16 @@ def _evaluate_goal(conn, store, session, args, user_text):
             missing.append("avg_contribution_profit_yuan")
     if data.get("daily_break_even_revenue_fen") is None and "monthly_fixed_cost_yuan" not in missing and not contribution:
         missing.append("break_even_inputs")
+    inputs = dict(data.get("scenario_inputs") or {})
+    input_basis = dict(data.get("input_basis") or {})
+    if inputs.get("planned_daily_ad_spend_yuan") == 0 and input_basis.get("planned_daily_ad_spend_yuan") == "store_profile":
+        inputs.pop("planned_daily_ad_spend_yuan", None)
+        input_basis.pop("planned_daily_ad_spend_yuan", None)
     note = ("保本额只在本轮写明的假设下成立，换费率或毛利率都会变。"
             if data.get("daily_break_even_revenue_fen") is not None else
             "费用率、固定成本或单均贡献本轮没有给出，保本额不能确定，也不沿用其他轮次的数字。")
+    if input_basis.get("operating_days_per_month") == "store_profile":
+        note += "营业天数来自门店建档，不是本轮确认的实测天数。"
     dates = observation_dates(records)
     orders_needed = None
     if goal.get("target_incremental_profit_yuan") and contribution:
@@ -500,8 +507,8 @@ def _evaluate_goal(conn, store, session, args, user_text):
         "conclusions_blocked": blocked,
         "missing_fields": sorted(set(missing)),
         "sensitivity_note": note,
-        "input_basis": data.get("input_basis"),
-        "scenario_inputs": data.get("scenario_inputs"),
+        "input_basis": input_basis,
+        "scenario_inputs": inputs,
         "field_basis": {
             "local_date": "calendar", "next_applicable_date": "calendar",
             "window_start": "owner_stated_plan", "window_end": "owner_stated_plan",
