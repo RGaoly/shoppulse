@@ -71,7 +71,7 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="ShopPulse MVP 1.0 API", version="1.6.0", lifespan=lifespan)
+app = FastAPI(title="ShopPulse API", version="1.7.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -198,7 +198,7 @@ class ActionStatusRequest(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "version": "1.6.0"}
+    return {"status": "ok", "version": "1.7.0"}
 
 
 @app.get("/api/llm/providers")

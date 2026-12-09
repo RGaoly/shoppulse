@@ -249,7 +249,7 @@ def _post_chat_completions(
             "Content-Type": "application/json",
             "Accept": "application/json",
             "Authorization": f"Bearer {cfg['api_key']}",
-            "User-Agent": "ShopPulse/1.6",
+            "User-Agent": "ShopPulse/1.7",
         },
     )
     t0 = time.perf_counter()
